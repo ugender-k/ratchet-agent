@@ -87,7 +87,11 @@ def main() -> None:
     hosted = ""
     if a.hosted and Path(a.hosted).exists():
         h = json.loads(Path(a.hosted).read_text())
-        hosted = f"<p>Hosted run on the bundled sample project: status {html.escape(str(h['status']))}, tests passed {h['tests_passed']}, {h['steps']} steps, {h['tokens']} tokens, {h['seconds']} s, model {html.escape(h['model'])}.</p>"
+        hosted = (f"<p><b>Status of the hosted demo:</b> deployed to AWS (Lambda container image behind an API Gateway REST API, CloudFormation, image updates by GitHub Actions through an OIDC role). A request without the API key gets 403. "
+                  f"One real hosted run on the bundled sample project, warm function: status {html.escape(str(h['status']))}, tests passed {h['tests_passed']}, {h['steps']} steps, {h['tokens']:,} tokens, {h['seconds']} s inside the handler, "
+                  f"{h['http_s']} s end to end, model {html.escape(h['model'])}, calls alternating between two free-tier Groq keys from separate accounts.</p>"
+                  "<p><b>It is not reliable under repeat use.</b> Groq's free tier allows 8,000 tokens per minute per account, and one fix run uses about 19,000 tokens across two accounts, so a second run started within about a minute of the first usually ends in a rate-limit error. "
+                  "A cold start adds 4 to 9 seconds of initialisation, which can push a run past API Gateway's 29-second limit (one of three attempts timed out for that reason). The single successful run above is the one recorded; it is not a success rate.</p>")
     else:
         hosted = ("<p><b>Status of the hosted demo:</b> deployed to AWS (Lambda container image behind an API Gateway REST API, deployed by CloudFormation, "
                   "image pushed and updated by GitHub Actions through an OIDC role). A request without the API key is rejected with 403; a request with it reaches "

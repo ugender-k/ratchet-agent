@@ -81,7 +81,7 @@ the provider layer: switching is `--model local` vs `--model groq`.
 or 20 seconds. It is guarded by an API key, a 1 req/s throttle, a 300 requests/month quota, a stage-level throttle (the account limit of 10 concurrent executions leaves no room for a reservation), a
 per-request token budget and a $1 AWS Budget alert. Deleting the CloudFormation stacks removes everything.
 
-**Current status:** deployed and guarded, but it cannot complete a fix yet. The Groq key used here is on the free tier (8,000 tokens per minute on every model) and one fix run needs about 12,000, so hosted runs hit the provider's rate limit. A higher limit is the only change needed.
+**Current status:** deployed and working, with caveats. One recorded hosted run on the bundled sample fixed both bugs (8 steps, 18,793 tokens, 11.7 s in the handler) using two free-tier Groq keys from separate accounts. It is not reliable under repeat use: the free tier allows 8,000 tokens per minute per account, so a second run within about a minute usually hits the rate limit, and a cold start can push a run past API Gateway's 29-second limit.
 
 ## Testing, including non-determinism
 
