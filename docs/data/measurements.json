@@ -1,0 +1,107 @@
+{
+ "machine": {
+  "python": "3.11.9",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "model": "ollama_chat/qwen2.5-coder:7b"
+ },
+ "trials": 3,
+ "kill_resume": [
+  {
+   "killed_at_step": 2,
+   "tokens_before_kill": 2961,
+   "resume_first_step_s": 4.5,
+   "resume_total_s": 10.86,
+   "resume_steps_run": 4,
+   "steps_repeated": 0,
+   "resume_ok": true,
+   "final_step": 6,
+   "final_tokens": 11597,
+   "restart_total_s": 16.34,
+   "restart_steps": 6,
+   "restart_tokens": 11594,
+   "restart_ok": true,
+   "restart_exit": 0
+  },
+  {
+   "killed_at_step": 2,
+   "tokens_before_kill": 2961,
+   "resume_first_step_s": 4.38,
+   "resume_total_s": 10.64,
+   "resume_steps_run": 4,
+   "steps_repeated": 0,
+   "resume_ok": true,
+   "final_step": 6,
+   "final_tokens": 11594,
+   "restart_total_s": 15.77,
+   "restart_steps": 6,
+   "restart_tokens": 11597,
+   "restart_ok": true,
+   "restart_exit": 0
+  },
+  {
+   "killed_at_step": 2,
+   "tokens_before_kill": 2961,
+   "resume_first_step_s": 3.59,
+   "resume_total_s": 9.84,
+   "resume_steps_run": 4,
+   "steps_repeated": 0,
+   "resume_ok": true,
+   "final_step": 6,
+   "final_tokens": 11597,
+   "restart_total_s": 15.35,
+   "restart_steps": 6,
+   "restart_tokens": 11594,
+   "restart_ok": true,
+   "restart_exit": 0
+  }
+ ],
+ "replay_naive": {
+  "edit_executions": 3,
+  "replay_result": "ERROR[EDIT_NO_MATCH] `search` matched 0 times (must be exact",
+  "model_steps": 8,
+  "finished_ok": true,
+  "resume_ms": 2275
+ },
+ "replay_idempotent": {
+  "edit_executions": 2,
+  "replay_result": "edited shop.py\n[cached result: this exact call already succe",
+  "model_steps": 8,
+  "finished_ok": true,
+  "resume_ms": 2261
+ },
+ "limits": [
+  {
+   "limit": "max_steps=3",
+   "status": "stopped",
+   "reason": "step limit reached (3/3)",
+   "steps": 3,
+   "tokens": 4641,
+   "wall_s": 9.0,
+   "active_s": 9.0,
+   "partial_diff_chars": 378,
+   "crashed": false
+  },
+  {
+   "limit": "max_tokens=2500",
+   "status": "stopped",
+   "reason": "token budget reached (2961/2500)",
+   "steps": 2,
+   "tokens": 2961,
+   "wall_s": 4.8,
+   "active_s": 4.7,
+   "partial_diff_chars": 378,
+   "crashed": false
+  },
+  {
+   "limit": "max_seconds=6",
+   "status": "stopped",
+   "reason": "time limit reached (6s/6s)",
+   "steps": 3,
+   "tokens": 4641,
+   "wall_s": 6.3,
+   "active_s": 6.3,
+   "partial_diff_chars": 378,
+   "crashed": false
+  }
+ ]
+}
