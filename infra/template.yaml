@@ -31,7 +31,6 @@ Resources:
       PackageType: Image
       ImageUri: !Ref ImageUri
       MemorySize: 1024
-      ReservedConcurrentExecutions: 2   # a burst cannot fan out and exhaust the Groq free-tier rate limit
       Environment:
         Variables:
           RATCHET_MODEL: !Ref ModelProfile
