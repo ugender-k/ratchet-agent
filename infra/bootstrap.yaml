@@ -6,6 +6,12 @@ Parameters:
   GitHubRepo:
     Type: String
     Description: owner/name of the GitHub repository allowed to deploy
+  SubjectPrefix:
+    Type: String
+    Default: ""
+    Description: >
+      Subject prefix GitHub puts in the OIDC token, if it differs from GitHubRepo. Repositories that use immutable
+      subjects look like owner@<owner-id>/name@<repo-id>; see `gh api repos/OWNER/NAME/actions/oidc/customization/sub`.
   CreateOidcProvider:
     Type: String
     Default: "true"
@@ -15,6 +21,7 @@ Parameters:
     Type: String
     Default: ""
 Conditions:
+  CustomSubject: !Not [!Equals [!Ref SubjectPrefix, ""]]
   MakeProvider: !Equals [!Ref CreateOidcProvider, "true"]
 Resources:
   Repository:
@@ -43,7 +50,7 @@ Resources:
               Federated: !If [MakeProvider, !Ref GitHubProvider, !Ref ExistingOidcProviderArn]
             Condition:
               StringEquals: { "token.actions.githubusercontent.com:aud": sts.amazonaws.com }
-              StringLike: { "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:ref:refs/heads/main" }
+              StringLike: { "token.actions.githubusercontent.com:sub": !If [CustomSubject, !Sub "repo:${SubjectPrefix}:ref:refs/heads/main", !Sub "repo:${GitHubRepo}:ref:refs/heads/main"] }
       Policies:
         - PolicyName: deploy-image-only
           PolicyDocument:

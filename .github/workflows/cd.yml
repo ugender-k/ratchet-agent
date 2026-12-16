@@ -48,9 +48,8 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_infra }}
         env: { GROQ_API_KEY: "${{ secrets.GROQ_API_KEY }}", ALERT_EMAIL: "${{ vars.ALERT_EMAIL }}" }
         run: |
-          pip install aws-sam-cli
-          sam deploy --template-file infra/template.yaml --stack-name "$STACK" --capabilities CAPABILITY_IAM --resolve-s3 \
-            --no-confirm-changeset --no-fail-on-empty-changeset --parameter-overrides \
+          aws cloudformation deploy --template-file infra/template.yaml --stack-name "$STACK" \
+            --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-fail-on-empty-changeset --parameter-overrides \
             "ImageUri=${{ steps.ecr.outputs.registry }}/ratchet-demo@${{ steps.build.outputs.digest }}" \
             "GroqApiKey=$GROQ_API_KEY" "AlertEmail=$ALERT_EMAIL"
       - name: Point the function at the new image
