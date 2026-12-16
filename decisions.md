@@ -1,0 +1,51 @@
+# Decisions
+
+One line each: what was chosen, and why.
+
+## Orchestration
+- **LangGraph, not a hand-rolled loop.** Resumable, checkpointed execution was a hard requirement; the library gives interrupts, a checkpointer API and graph introspection instead of me re-implementing them.
+- **SQLite checkpointer** (`langgraph-checkpoint-sqlite`). Zero-ops for a CLI. Postgres (`langgraph-checkpoint-postgres`) is the upgrade path when several workers need to share state; the graph code doesn't change, only the saver passed to `build_graph`.
+- **Two roles: planner and coder.** The planner (no tools) writes a short plan once; the coder picks one tool call per turn. Separating them keeps the planning prompt free of tool schemas and makes the plan inspectable in state. One tool call per turn keeps every step a single checkpoint.
+- **Routing is `code → gate → act → observe → decide`.** `gate` is its own node so permission checks and human approval happen before any effect and show up as a distinct step in the graph and in traces.
+- **The harness verifies "done".** When the model stops calling tools, a `verify` node re-runs the tests. Red tests send the model back (twice) instead of ending the run; a model's claim of success is never trusted.
+- **Limits live inside the graph** (`decide` node): steps, active wall-clock seconds, cumulative tokens. On breach the run ends `stopped` with the diff so far; it can be resumed with higher limits. Wall-clock counts time spent in nodes, not time a paused task sat waiting for a human.
+- **State is a typed dict** with explicit fields (goal, plan, messages, step/token/cost counters, diffs, test result, status). Nothing important lives in globals; the toolbox's read-before-edit memory is rebuilt from `read_files` in state after a resume.
+
+## Safety and permissions
+- **Human-in-the-loop via `interrupt()`.** Writes (shown as a diff), commits, and shell commands outside the allowlist pause the graph; the pause is checkpointed, so the process can exit and the answer can arrive later (`ratchet resume --approve`).
+- **`--auto-approve` takes action types, never "all".** Allowed values: `write`, `commit`, `shell`. Anything else is a hard error. Commands the policy denies never reach a human at all.
+- **Three-way shell policy: allow / ask / deny.** Allowlisted commands run; destructive-but-legitimate ones (`git push`, `rm file`, unknown programs) ask; recursive deletes, force flags, pipes to shells, network tools, privilege escalation and paths outside the repo are denied outright. Commands run without a shell, with a stripped environment (no secrets), cwd pinned to the repo and a timeout.
+- **Permission scopes (`read`, `write`, `exec`) are enforced twice**: in the graph's gate (a read-only task cannot write even if the model asks) and again in the MCP server, so a different client can't bypass them.
+- **Typed errors, not tracebacks.** Every tool returns `{ok, output, error: {error_code, message, retryable}}`. The orchestrator uses `retryable` to retry once; the model sees a compact `ERROR[CODE]` line.
+
+## Idempotency
+- **Key = sha256(task id, tool, args, epoch)**, where epoch is the number of mutations already applied. The window being closed is "the tool ran, the process died before the checkpoint was saved": on replay the same key hits the log and the cached result is returned instead of re-running (which would fail or double-apply).
+- **Epoch is in the key** so a legitimately repeated call (edit A→B, revert, edit A→B again) is not mistaken for a replay.
+- **Only successes are logged.** Failed calls must stay free to retry.
+
+## Tools and MCP
+- **One tool registry** feeds the LLM function schemas, the scopes and the MCP server, so the contract can't drift between them.
+- **MCP server on the low-level SDK API** (not FastMCP) because tool schemas, the shared output schema and per-tool scope metadata are generated from the registry. Scope is exposed in `_meta.scope` and via annotations.
+- **`approved` is an extra MCP argument on `run_shell` only**, not part of the model-facing spec; it is set by the human-approval layer. Documented as a trust boundary: a client that can set it is already trusted.
+- **Tools run in-process by default** (Lambda, tests, speed); `--via-mcp` routes the same calls through the stdio MCP server.
+- **Edits are search/replace blocks that must match exactly once.** Unified diffs break on wrong context; whole-file rewrites are costly and can silently drop code. Ambiguity is returned to the model as `EDIT_NO_MATCH` / `EDIT_AMBIGUOUS` with line numbers, never guessed.
+- **Read-before-edit**, did-you-mean paths, and appending the source modules imported by a failing test to `run_tests` output: each was added after a real failure trace of a small model editing from imagination.
+- **tree-sitter repo map**, ranked by cross-file references and filled to a token budget, so context cost is constant in repo size.
+
+## Models
+- **LiteLLM as the only provider layer.** Local Ollama is the default for development (no cost, no network); Groq is a config profile for the hosted demo; Anthropic and OpenAI are profiles too. Switching is `--model` or `RATCHET_MODEL`, not a code change.
+- **Fallback parser for tool calls emitted as JSON text**, which small local models do instead of structured calls.
+
+## Testing
+- **A scripted stand-in model** drives the graph deterministically for unit and integration tests, so CI needs no model.
+- **Non-determinism test:** a randomized stand-in solves the same task in different valid orders; assertions are structural (tests green, only the expected file changed, step count bounded), plus a check that the trajectories really differ. A `live` variant does the same with a real local model.
+- **Eval harness:** 20 bug-injection tasks over four small repos; pass means the repo's own tests pass on an independent re-run and no test file was edited.
+
+## Packaging and deployment
+- **Multi-stage, architecture-aware Dockerfile.** The builder detects `uname -m` and fetches the matching ripgrep binary, so one file builds on Apple Silicon and x86_64. Two final targets: `cli` and `lambda`.
+- **Lambda container image behind API Gateway.** Scales to zero natively; no idle instance to start or stop.
+- **REST API (v1) rather than an HTTP API.** Usage plans, quotas and API keys exist only on REST APIs, and they are the abuse guard. Consequence: a 29-second integration ceiling, so the hosted demo caps a run at 10 steps / 20 s and works on a small bundled or user-supplied project.
+- **Guards:** API key required, 1 req/s throttle with burst 2, 300 requests/month quota, a per-request token budget, and a $1 monthly AWS Budget alert.
+- **Groq key as a Lambda environment variable**, passed from a GitHub Actions secret. Secrets Manager isn't free at rest and an env var is adequate for a demo of this size.
+- **GitHub OIDC role instead of stored AWS keys.** CI assumes a role scoped to this repo's `main` branch with only the ECR/Lambda actions it needs.
+- **CD updates function code to a digest-pinned image, smoke-tests, and rolls back** to the previous image if the smoke test fails.
