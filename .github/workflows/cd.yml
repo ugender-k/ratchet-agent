@@ -1,0 +1,77 @@
+name: cd
+# Runs only after CI succeeded on main (never on PRs). Updates the Lambda image; rolls back if the smoke test fails.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_infra:
+        description: "Also run `sam deploy` (needs the GROQ_API_KEY secret)"
+        type: boolean
+        default: false
+permissions:
+  id-token: write
+  contents: read
+concurrency: { group: cd, cancel-in-progress: false }
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  STACK: ratchet-demo
+  FUNCTION: ratchet-demo
+jobs:
+  deploy:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.workflow_run.head_sha || github.sha }}" }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ vars.AWS_ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}" }
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - name: Remember the image that is live now (rollback target)
+        id: prev
+        run: echo "image=$(aws lambda get-function --function-name $FUNCTION --query Code.ImageUri --output text 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+      - name: Build and push the Lambda image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: lambda
+          platforms: linux/amd64
+          provenance: false
+          push: true
+          tags: "${{ steps.ecr.outputs.registry }}/ratchet-demo:${{ github.sha }}"
+      - name: Deploy infrastructure (manual runs only)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_infra }}
+        env: { GROQ_API_KEY: "${{ secrets.GROQ_API_KEY }}", ALERT_EMAIL: "${{ vars.ALERT_EMAIL }}" }
+        run: |
+          pip install aws-sam-cli
+          sam deploy --template-file infra/template.yaml --stack-name "$STACK" --capabilities CAPABILITY_IAM --resolve-s3 \
+            --no-confirm-changeset --no-fail-on-empty-changeset --parameter-overrides \
+            "ImageUri=${{ steps.ecr.outputs.registry }}/ratchet-demo@${{ steps.build.outputs.digest }}" \
+            "GroqApiKey=$GROQ_API_KEY" "AlertEmail=$ALERT_EMAIL"
+      - name: Point the function at the new image
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.deploy_infra) }}
+        run: |
+          aws lambda update-function-code --function-name $FUNCTION \
+            --image-uri "${{ steps.ecr.outputs.registry }}/ratchet-demo@${{ steps.build.outputs.digest }}" >/dev/null
+          aws lambda wait function-updated --function-name $FUNCTION
+      - name: Smoke test (fixed task on the bundled sample project)
+        id: smoke
+        run: |
+          URL=$(aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
+          KEY_ID=$(aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='ApiKeyId'].OutputValue" --output text)
+          KEY=$(aws apigateway get-api-key --api-key "$KEY_ID" --include-value --query value --output text)
+          echo "::add-mask::$KEY"
+          curl -fsS -m 40 -X POST "$URL" -H "x-api-key: $KEY" -H 'content-type: application/json' \
+            -d '{"task":"the tests fail, fix the bugs","sample":true}' | tee smoke.json
+          python3 -c "import json; d=json.load(open('smoke.json')); assert d['status']=='done' and d['tests_passed'] is True, d"
+      - name: Roll back to the previous image
+        if: ${{ failure() && steps.smoke.outcome == 'failure' && steps.prev.outputs.image != '' }}
+        run: |
+          aws lambda update-function-code --function-name $FUNCTION --image-uri "${{ steps.prev.outputs.image }}" >/dev/null
+          aws lambda wait function-updated --function-name $FUNCTION
+          echo "rolled back to ${{ steps.prev.outputs.image }}"
