@@ -5,5 +5,28 @@
  "tokens": 18793,
  "seconds": 11.7,
  "model": "groq/openai/gpt-oss-120b",
- "http_s": 12.43
+ "http_s": 12.43,
+ "attempts": [
+  {
+   "n": 1,
+   "state": "Cold function",
+   "result": "Timed out at the gateway",
+   "http": 504,
+   "seconds": 29.7
+  },
+  {
+   "n": 2,
+   "state": "Warm, about a minute after attempt 1",
+   "result": "Rate limited by Groq on both keys",
+   "http": 502,
+   "seconds": 18.2
+  },
+  {
+   "n": 3,
+   "state": "Warm, 75 seconds after attempt 2",
+   "result": "Fixed both bugs, tests passed",
+   "http": 200,
+   "seconds": 12.4
+  }
+ ]
 }

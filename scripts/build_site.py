@@ -1,7 +1,8 @@
-"""Build docs/index.html from measured data. No number on the page is typed by hand: everything comes from
-docs/data/*.json (measure.py, evals/run.py) and the recorded casts (docs/casts/*.cast).
-Usage: python scripts/build_site.py [--ci-run-url URL] [--repo owner/name]"""
+"""Build docs/index.html, docs/data.js and the CSV downloads from measured data. No number on the page is typed by hand:
+everything comes from docs/data/*.json (scripts/measure.py, evals/run.py, the recorded hosted attempts) and the casts.
+Usage: python scripts/build_site.py [--repo owner/name]"""
 import argparse
+import csv
 import html
 import json
 import re
@@ -9,165 +10,223 @@ import statistics as st
 from pathlib import Path
 
 DOCS = Path(__file__).parent.parent / "docs"
-
-
-def cast_text(name: str) -> str:
-    f = DOCS / "casts" / f"{name}.cast"
-    if not f.exists():
-        return ""
-    lines = [json.loads(x) for x in f.read_text().splitlines()[1:]]
-    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "".join(e[2] for e in lines)).replace("\r", "")
+e = html.escape
 
 
 def cast_facts(name: str) -> dict:
-    t = cast_text(name)
-    m = re.search(r"steps=(\d+) tokens=(\d+) cost=\$[\d.]+ elapsed=([\d.]+)s", t)
     f = DOCS / "casts" / f"{name}.cast"
-    ts = [json.loads(x)[0] for x in f.read_text().splitlines()[1:]] if f.exists() else []
-    dur = sum(min(b - a, 2.0) for a, b in zip(ts, ts[1:], strict=False)) if ts else None  # playback time: idle gaps capped at 2 s
-    return {"steps": m and int(m[1]), "tokens": m and int(m[2]), "active_s": m and float(m[3]), "wall_s": dur,
-            "approvals": t.count("Approve?")}
+    lines = f.read_text().splitlines()[1:]
+    ev = [json.loads(x) for x in lines]
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "".join(x[2] for x in ev)).replace("\r", "")
+    m = re.search(r"steps=(\d+) tokens=(\d+) cost=\$[\d.]+ elapsed=([\d.]+)s", text)
+    ts = [x[0] for x in ev]
+    return {"steps": int(m[1]), "tokens": int(m[2]), "active_s": float(m[3]), "approvals": text.count("Approve?"),
+            "playback_s": round(sum(min(b - a, 2.0) for a, b in zip(ts, ts[1:], strict=False)))}
 
 
-def table(head: list[str], rows: list[list]) -> str:
-    th = "".join(f"<th>{html.escape(str(h))}</th>" for h in head)
-    tr = "".join("<tr>" + "".join(f"<td>{html.escape(str(c))}</td>" for c in r) + "</tr>" for r in rows)
-    return f"<table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>"
+def table(head: list[str], rows: list[list], cls: str = "") -> str:
+    th = "".join(f"<th>{e(str(h))}</th>" for h in head)
+    tr = "".join("<tr>" + "".join(f"<td>{e(str(c))}</td>" for c in r) + "</tr>" for r in rows)
+    return f'<div class="timing {cls}"><table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table></div>'
+
+
+def brief(r: str) -> str:
+    """The recorded replay result is a truncated tool message; show its error code or its first line plus the cached marker."""
+    code = re.match(r"ERROR\[(\w+)\]", r)
+    if code:
+        return f"error {code[1]}: the successful edit is reported as failed"
+    return r.split("\n")[0] + (" (cached result, not re-run)" if "cached" in r else "")
 
 
 def med(xs):
-    xs = [x for x in xs if x is not None]
-    return round(st.median(xs), 2) if xs else "n/a"
+    return round(st.median(xs), 2)
+
+
+def controls(labels: list[str], label: str) -> str:
+    return f'<div class="controls" role="group" aria-label="{e(label)}">' + "".join(f"<button>{e(x)}</button>" for x in labels) + "</div>"
+
+
+def write_csv(name: str, head: list[str], rows: list[list]) -> None:
+    with open(DOCS / name, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(head)
+        w.writerows(rows)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default="ugender-k/ratchet-agent")
-    ap.add_argument("--ci-run-url", default="")
-    ap.add_argument("--hosted", default=str(DOCS / "data" / "hosted.json"), help="path to docs/data/hosted.json if the hosted demo has been deployed")
     a = ap.parse_args()
     gh = f"https://github.com/{a.repo}"
     m = json.loads((DOCS / "data" / "measurements.json").read_text())
     kr = [t for t in m["kill_resume"] if "skipped" not in t]
-    ev = {}
-    for k in ("local", "local-noplanner"):
-        f = DOCS / "data" / f"evals-{k}.json"
-        if f.exists():
-            ev[k] = json.loads(f.read_text())["rows"]
+    ev = {k: json.loads((DOCS / "data" / f"evals-{k}.json").read_text())["rows"] for k in ("local", "local-noplanner")}
+    host = json.loads((DOCS / "data" / "hosted.json").read_text())
     c1, c2 = cast_facts("approve"), cast_facts("resume")
 
-    def pct(rows, key=None, val=None):
-        sub = [r for r in rows if key is None or r[key] == val]
-        return f"{sum(r['success'] for r in sub)}/{len(sub)}"
+    # ---- kill and resume
+    after = lambda t: t["final_tokens"] - t["tokens_before_kill"]  # noqa: E731
+    groups = [{"name": f"Trial {i + 1}", "rows": [{"label": "Resume from checkpoint", "v": [t["resume_total_s"], after(t)]},
+                                                   {"label": "Start over", "v": [t["restart_total_s"], t["restart_tokens"]]}]}
+              for i, t in enumerate(kr)]
+    groups.append({"name": "Median", "rows": [
+        {"label": "Resume from checkpoint", "v": [med(t["resume_total_s"] for t in kr), med(after(t) for t in kr)]},
+        {"label": "Start over", "v": [med(t["restart_total_s"] for t in kr), med(t["restart_tokens"] for t in kr)]}]})
+    sc_s = max(t["restart_total_s"] for t in kr) * 1.1
+    sc_t = max(t["restart_tokens"] for t in kr) * 1.1
+    for g in groups:
+        g["scale"] = [sc_s, sc_t]
+    mid = groups[-1]["rows"]
+    write_csv("kill-resume.csv", ["trial", "killed_after_step", "resume_first_step_s", "resume_total_s", "steps_repeated", "tokens_after_kill",
+                                  "restart_total_s", "restart_tokens", "both_green"],
+              [[i + 1, t["killed_at_step"], t["resume_first_step_s"], t["resume_total_s"], t["steps_repeated"], after(t),
+                t["restart_total_s"], t["restart_tokens"], t["resume_ok"] and t["restart_ok"]] for i, t in enumerate(kr)])
 
-    kill_table = table(
-        ["Trial", "Killed after step", "Resume: first new step (s)", "Resume: total (s)", "Steps repeated", "Resume tokens", "Restart from scratch: total (s)", "Restart tokens", "Both finished green"],
-        [[i + 1, t["killed_at_step"], t["resume_first_step_s"], t["resume_total_s"], t["steps_repeated"],
-          (t["final_tokens"] or 0) - t["tokens_before_kill"], t["restart_total_s"], t["restart_tokens"], "yes" if t["resume_ok"] and t["restart_ok"] else "no"]
-         for i, t in enumerate(kr)]
-        + [["median", med(t["killed_at_step"] for t in kr), med(t["resume_first_step_s"] for t in kr), med(t["resume_total_s"] for t in kr),
-            med(t["steps_repeated"] for t in kr), med((t["final_tokens"] or 0) - t["tokens_before_kill"] for t in kr),
-            med(t["restart_total_s"] for t in kr), med(t["restart_tokens"] for t in kr), ""]])
+    # ---- replay and limits
     n, i_ = m["replay_naive"], m["replay_idempotent"]
-    replay_table = table(["Replay after a crash between 'tool ran' and 'checkpoint saved'", "No replay protection", "Idempotency log"],
-                         [["Times the edit was executed", n["edit_executions"], i_["edit_executions"]],
-                          ["What the model was told on replay", n["replay_result"], i_["replay_result"]],
-                          ["Model steps to finish", n["model_steps"], i_["model_steps"]],
-                          ["Finished with tests green", n["finished_ok"], i_["finished_ok"]],
-                          ["Resume wall time (ms)", n["resume_ms"], i_["resume_ms"]]])
-    limits_table = table(["Limit", "Stopped as", "Steps", "Tokens", "Wall (s)", "Partial diff returned (chars)", "Crash"],
-                         [[r["limit"], r["status"], r["steps"], r["tokens"], r["wall_s"], r["partial_diff_chars"], "no"] for r in m["limits"]])
-    ev_rows = []
-    for k, label in (("local", "planner + coder"), ("local-noplanner", "coder only")):
-        if k in ev:
-            r = ev[k]
-            ev_rows.append([label, pct(r), pct(r, "difficulty", "easy"), pct(r, "difficulty", "medium"), pct(r, "difficulty", "hard"),
-                            f"{sum(x['tokens'] for x in r):,}", f"{sum(x['seconds'] for x in r) / 60:.1f}"])
-    ev_table = table(["Configuration (qwen2.5-coder:7b, local)", "Passed", "Easy", "Medium", "Hard", "Tokens (20 tasks)", "Wall (min)"], ev_rows)
-    hosted = ""
-    if a.hosted and Path(a.hosted).exists():
-        h = json.loads(Path(a.hosted).read_text())
-        hosted = (f"<p><b>Status of the hosted demo:</b> deployed to AWS (Lambda container image behind an API Gateway REST API, CloudFormation, image updates by GitHub Actions through an OIDC role). A request without the API key gets 403. "
-                  f"One real hosted run on the bundled sample project, warm function: status {html.escape(str(h['status']))}, tests passed {h['tests_passed']}, {h['steps']} steps, {h['tokens']:,} tokens, {h['seconds']} s inside the handler, "
-                  f"{h['http_s']} s end to end, model {html.escape(h['model'])}, calls alternating between two free-tier Groq keys from separate accounts.</p>"
-                  "<p><b>It is not reliable under repeat use.</b> Groq's free tier allows 8,000 tokens per minute per account, and one fix run uses about 19,000 tokens across two accounts, so a second run started within about a minute of the first usually ends in a rate-limit error. "
-                  "A cold start adds 4 to 9 seconds of initialisation, which can push a run past API Gateway's 29-second limit (one of three attempts timed out for that reason). The single successful run above is the one recorded; it is not a success rate.</p>")
-    else:
-        hosted = ("<p><b>Status of the hosted demo:</b> deployed to AWS (Lambda container image behind an API Gateway REST API, deployed by CloudFormation, "
-                  "image pushed and updated by GitHub Actions through an OIDC role). A request without the API key is rejected with 403; a request with it reaches "
-                  "the function and the model provider. <b>It does not currently complete a bug fix.</b> The provider key available for this project is on Groq's free tier, "
-                  "which allows 8,000 tokens per minute on every model, and a fix run needs about 12,000 tokens (measured locally), so hosted runs end in a rate-limit error "
-                  "or a partial result. The recorded clips above are therefore local runs. A higher provider limit would change this; nothing in the code does.</p>")
+    replay = table(["After a crash between “tool ran” and “checkpoint saved”", "No replay protection", "Idempotency log"],
+                   [["Times the edit executed", n["edit_executions"], i_["edit_executions"]],
+                    ["What the model was told on replay", brief(n["replay_result"]), brief(i_["replay_result"])],
+                    ["Model steps to finish", n["model_steps"], i_["model_steps"]],
+                    ["Finished with tests green", "yes" if n["finished_ok"] else "no", "yes" if i_["finished_ok"] else "no"]], "text")
+    limits = table(["Limit", "Ended as", "Steps", "Tokens", "Wall (s)", "Partial diff (chars)", "Crashed"],
+                   [[r["limit"], r["status"], r["steps"], r["tokens"], r["wall_s"], r["partial_diff_chars"], "yes" if r["crashed"] else "no"] for r in m["limits"]])
+    write_csv("limits.csv", ["limit", "status", "reason", "steps", "tokens", "wall_s", "partial_diff_chars", "crashed"],
+              [[r["limit"], r["status"], r["reason"], r["steps"], r["tokens"], r["wall_s"], r["partial_diff_chars"], r["crashed"]] for r in m["limits"]])
+
+    # ---- evals
+    def sub(rows, d):
+        return [r for r in rows if d is None or r["difficulty"] == d]
+
+    egroups = []
+    for name, d in (("All tasks", None), ("Easy", "easy"), ("Medium", "medium"), ("Hard", "hard")):
+        rows = []
+        for key, label in (("local", "Planner and coder"), ("local-noplanner", "Coder only")):
+            s = sub(ev[key], d)
+            rows.append({"label": label, "v": [sum(r["success"] for r in s), st.mean(r["tokens"] for r in s) / 1000]})
+        egroups.append({"name": name, "scale": [len(sub(ev["local"], d)), 0], "rows": rows})
+    tok_scale = max(r["v"][1] for g in egroups for r in g["rows"]) * 1.1
+    for g in egroups:
+        g["scale"][1] = tok_scale
+    p, c = egroups[0]["rows"]
+    write_csv("evals.csv", ["task", "repo", "difficulty", "planner_and_coder_passed", "planner_and_coder_tokens", "coder_only_passed", "coder_only_tokens"],
+              [[x["id"], x["repo"], x["difficulty"], x["success"], x["tokens"], y["success"], y["tokens"]]
+               for x, y in zip(ev["local"], ev["local-noplanner"], strict=True)])
+
+    # ---- hosted
+    hosted_tbl = table(["Attempt", "Function state", "Result", "HTTP", "Seconds"],
+                       [[x["n"], x["state"], x["result"], x["http"], x["seconds"]] for x in host["attempts"]], "text")
+
+    data = {"resume": {"metrics": [{"title": "Seconds to finish after the kill", "unit": " s", "dp": 1},
+                                   {"title": "Tokens spent after the kill", "unit": "", "dp": 0}], "groups": groups},
+            "evals": {"metrics": [{"title": "Tasks passed", "unit": "", "dp": 0},
+                                  {"title": "Mean tokens per task", "unit": "k", "dp": 1}], "groups": egroups}}
+    (DOCS / "data.js").write_text("const DATA=" + json.dumps(data) + "\n")
+
+    kill_step = st.mode(t["killed_at_step"] for t in kr)
     page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ratchet: what happens when you kill a coding agent mid-task</title>
-<link rel="stylesheet" href="vendor/asciinema-player.css"><link rel="stylesheet" href="style.css"></head>
-<body><main>
-<header><div class="cat">APPLIED AI / AGENT ENGINEERING</div>
-<nav><a href="#demo">Demo</a> <a href="#architecture">Architecture</a> <a href="#measured">Measured</a> <a href="#evals">Evals</a> <a href="{gh}">GitHub</a></nav></header>
-<h1>What happens when you kill a coding agent mid-task?</h1>
-<p class="lede">ratchet is a CLI coding agent that checkpoints its state after every step. This page shows what that buys: a SIGKILL after the first edit, then a resume that repeats no steps, plus the limits and replay guards around it. Every number below comes from a run on one laptop with a local 7B model.</p>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ratchet · Ugendar Kethavath</title>
+<meta name="description" content="A coding agent that checkpoints every step: what happens when it is killed mid-task, with recorded sessions and measurements.">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="vendor/asciinema-player.css">
+</head>
+<body>
+<header><b>Ugendar Kethavath</b><nav><a href="#resume">Resume</a><a href="#evals">Evals</a><a href="#demo">Demo</a><a href="#design">Architecture</a><a href="#hosted">Hosted</a><a href="{gh}">GitHub ↗</a></nav></header>
+<main>
+<div class="intro"><small>APPLIED AI &nbsp; / &nbsp; AGENT ENGINEERING</small>
+<h1>A coding agent<br>you can kill</h1>
+<p>What happens when the process dies halfway through a task? ratchet checkpoints its state after every step, so a killed run continues from the last checkpoint. Everything below was measured on one Apple laptop with a local 7B model.</p></div>
 
-<section id="demo"><div class="label">01 / DEMO</div>
-<h2>Two recorded sessions</h2>
-<p><b>Clip 1, approval.</b> One task on a 2-file project with two seeded bugs: plan, tool calls, two human approvals of the proposed diffs, tests, final diff. Steps {c1['steps']}, tokens {c1['tokens']}, active agent time {c1['active_s']} s, playback length {round(c1['wall_s'] or 0)} s (idle gaps capped at 2 s), approval prompts {c1['approvals']}.</p>
-<div id="p1" class="player"></div>
-<p><b>Clip 2, kill and resume.</b> The same task. The recording script sends SIGKILL to the process after the first edit is checkpointed; then <code>ratchet resume</code> continues from the checkpoint. The task finishes in {c2['steps']} steps and {c2['tokens']} tokens in total, counted across the kill; playback length {round(c2['wall_s'] or 0)} s (idle gaps capped at 2 s).</p>
-<div id="p2" class="player"></div>
-<p class="note">Watching a recording never calls a model. The recordings are real terminal sessions of the real CLI against a real local model; the recording script only types the commands, answers the approval prompts, and sends the kill signal.</p></section>
+<section id="resume">
+<small>01 &nbsp; / &nbsp; KILL AND RESUME</small>
+<h2>Resume, or start over</h2>
+<p>I sent SIGKILL after the first edit was checkpointed, then compared resuming with running the same task again from scratch. Choose a trial to compare.</p>
+{controls([g["name"] for g in groups], "Trial")}
+<div class="chartbox" data-chart="resume"><div class="chart" aria-live="polite"></div></div>
+<noscript>Download the CSV below to read the measurements.</noscript>
+<p>Resume repeated no completed step in any of {len(kr)} trials. At the median it finished in {mid[0]["v"][0]} seconds against {mid[1]["v"][0]} for starting over, and spent {mid[0]["v"][1]:,.0f} tokens instead of {mid[1]["v"][1]:,.0f}. The kill landed after step {kill_step} each time, so the saving is the work done before it.</p>
+<aside><b>What the saving depends on</b><br>The earlier the kill, the less there is to save.</aside>
+<details><summary>Method and limitations</summary><p>{len(kr)} trials, qwen2.5-coder:7b through Ollama on {e(m["machine"]["platform"])}, Python {m["machine"]["python"]}. Each trial starts <code>ratchet run</code> on a two-file project with two seeded bugs, polls the checkpoint database and sends SIGKILL once the first edit is checkpointed. Resume time runs from launching <code>ratchet resume</code> until the process exits and includes interpreter start-up. The baseline runs the same task from scratch on a fresh copy of the project. “Steps repeated” counts step numbers printed after the resume that were already complete before the kill. One machine, one model, small n: an illustration of the mechanism, not a benchmark.</p></details>
+<a href="kill-resume.csv" download>Download trials ↓</a>
+</section>
 
-<section id="architecture"><div class="label">02 / ARCHITECTURE</div>
-<h2>Graph, checkpoints, and where the model runs</h2>
-<pre>START -&gt; plan -&gt; code -&gt; gate -&gt; act -&gt; observe -&gt; decide -&gt; code ...
-                |      |                     |
-                |      '- denied / rejected --'
-                '-- no tool call --&gt; verify -&gt; decide
-decide -&gt; finish -&gt; END      (limit hit, or tests verified green / red)
+<section id="replay">
+<small>02 &nbsp; / &nbsp; CRASH WINDOW</small>
+<h2>When the edit ran but the checkpoint did not</h2>
+<p>A process can die after a tool changed a file and before the graph saved the step. On resume the model repeats the call. Without protection the edit runs again, fails because its text is already gone, and the model is told a successful edit failed.</p>
+{replay}
+<p>The task needs two edits, so three executions means one edit ran twice. With the idempotency log the repeat returned the logged result and nothing ran again. This table measures the mechanism with a scripted stand-in model, not the 7B model. The crash is injected after the tool result is logged and before the checkpoint. The left column is the same graph with the log lookup disabled.</p>
+</section>
 
-state is checkpointed to SQLite after every node
-gate : permission scope, shell policy, interrupt() for human approval
-act  : idempotency log for mutating tools; one retry on retryable errors
-verify: the harness re-runs the tests itself</pre>
-<pre>Local experiment                       Hosted demo (deployed; limited by the provider's rate limit)
-ratchet CLI -&gt; LangGraph -&gt; tools        API Gateway (key, throttle, quota)
-              |  (in-process or MCP)         -&gt; Lambda container (throttled, no reservation)
-              '-&gt; LiteLLM -&gt; Ollama          -&gt; LangGraph -&gt; LiteLLM -&gt; Groq
-                  qwen2.5-coder:7b              small bundled or user-supplied project only</pre>
-<p>Both backends sit behind one LiteLLM interface: switching is <code>--model local</code> versus <code>--model groq</code>.</p></section>
+<section id="limits">
+<small>03 &nbsp; / &nbsp; LIMITS</small>
+<h2>Running out of budget is not a crash</h2>
+<p>Step, time and token limits are enforced inside the graph. A breach ends the run with the diff so far. I set each limit low enough to trigger it on the real model.</p>
+{limits}
+<p>None of the runs raised an exception. The time limit is checked between steps, so a run can overshoot it by up to one model call.</p>
+<a href="limits.csv" download>Download limit runs ↓</a>
+</section>
 
-<section id="measured"><div class="label">03 / MEASURED</div>
-<h2>Kill, then resume or restart</h2>
-{kill_table}
-<p class="method"><b>Method.</b> {m['trials']} trials, qwen2.5-coder:7b through Ollama on {html.escape(m['machine']['platform'])}, Python {m['machine']['python']}. A trial starts <code>ratchet run</code> on the 2-file project, polls the checkpoint database, and sends SIGKILL once the first edit has been checkpointed. First-step time runs from launching <code>ratchet resume</code> to the first new step line (it includes interpreter start-up); total time runs until the process exits. The restart baseline runs the same task again from scratch on a fresh copy of the project. "Steps repeated" counts step numbers in the resume output that were already completed before the kill. Resume tokens are the tokens spent after the kill. One machine, one model, small n; read these as an illustration of the mechanism, not a benchmark.</p>
+<section id="evals">
+<small>04 &nbsp; / &nbsp; EVALS</small>
+<h2>Does a separate planner pay for itself?</h2>
+<p>Twenty bug-fix tasks over four small repos, each with one injected bug. A task passes only if the agent finishes, the repo’s own tests pass on an independent re-run and no test file was edited. Choose a difficulty to compare the two configurations.</p>
+{controls([g["name"] for g in egroups], "Difficulty")}
+<div class="chartbox" data-chart="evals"><div class="chart" aria-live="polite"></div></div>
+<p>Planner and coder passed {int(p["v"][0])} of {len(ev["local"])}. Coder alone passed {int(c["v"][0])} of {len(ev["local"])} and used {100 * (1 - c["v"][1] / p["v"][1]):.0f}% fewer tokens per task. Neither configuration solved a hard task.</p>
+<aside><b>What this does and does not say</b><br>For this 7B model on these tasks, the extra planning step did not help. It says nothing about stronger models, which I did not evaluate. A 7B local model fails most medium and hard bugs.</aside>
+<details><summary>Method and limitations</summary><p>One run per task at temperature 0 with a 25-step limit, qwen2.5-coder:7b through Ollama. Four repos (shop, mathlib, textutils, structs) with five bugs each, injected by an exact-once text swap so every task is a one-line diff. With one run per task, a difference of one task is within noise.</p></details>
+<a href="evals.csv" download>Download per-task results ↓</a>
+</section>
 
-<h2>Replay after a crash</h2>
-{replay_table}
-<p class="method"><b>Method.</b> This table measures the mechanism, so it uses a scripted stand-in model, not the 7B model. The crash is injected after the edit tool has run and its result has been logged but before the graph checkpoints the step. The "no replay protection" column is the same graph with the log lookup disabled. The task needs two edits, so 3 executions means one edit ran twice; the second run found its text already changed and the model was told its (successful) edit had failed.</p>
+<section id="demo"><small>05 &nbsp; / &nbsp; RECORDED SESSIONS</small><h2>Watch it work, then watch it die</h2>
+<p><b>Approval.</b> One task, two human approvals of proposed diffs, tests, final diff. {c1["steps"]} steps, {c1["tokens"]:,} tokens, {c1["active_s"]} seconds of agent time, {c1["approvals"]} approval prompts.</p>
+<div class="cast" id="p1"></div>
+<p><b>Kill and resume.</b> The same task. The recording script sends SIGKILL after the first edit is checkpointed, then <code>ratchet resume</code> continues. The task finishes in {c2["steps"]} steps and {c2["tokens"]:,} tokens in total, counted across the kill.</p>
+<div class="cast" id="p2"></div>
+<p>Playback is {c1["playback_s"]} and {c2["playback_s"]} seconds with idle gaps capped at two. These are real terminal sessions of the real CLI against a real local model. The recording script only types the commands, answers the approval prompts and sends the kill signal. Watching a recording never calls a model.</p></section>
 
-<h2>Limit breaches</h2>
-{limits_table}
-<p class="method"><b>Method.</b> Real model, the same task, each limit set low enough to trigger. "Stopped" is a normal terminal state with the diff so far, not an error; none of these runs raised an exception. The time limit is checked between steps, so the run can overshoot it by up to one model call.</p></section>
+<section id="design"><small>06 &nbsp; / &nbsp; ARCHITECTURE</small><h2>One graph, two places to run it</h2>
+<h3>The graph · checkpointed after every node</h3>
+<div class="flow"><div>Plan<em>Planner role, no tools</em></div><span>→</span><div>Code<em>One tool call per turn</em></div><span>→</span><div>Gate<em>Scope · shell policy · approval</em></div><span>→</span><div>Act<em>Idempotency log</em></div><span>→</span><div>Decide<em>Step · time · token limits</em></div></div>
+<p>When the model makes no tool call, a verify step re-runs the tests itself, so a claim of success is never trusted. Tools are served over MCP with read, write and exec scopes and typed errors.</p>
+<h3>Local experiment · measured</h3>
+<div class="flow"><div>ratchet CLI<em>LangGraph · SQLite checkpoints</em></div><span>→</span><div>LiteLLM<em>One model interface</em></div><span>→</span><div>Ollama<em>qwen2.5-coder:7b</em></div></div>
+<h3>Hosted demo · deployed, one run recorded</h3>
+<div class="flow"><div>API Gateway<em>Key · throttle · quota</em></div><span>→</span><div>Lambda container<em>Same graph · 3 GB</em></div><span>→</span><div>LiteLLM<em>Two keys, alternating</em></div><span>→</span><div>Groq<em>gpt-oss-120b</em></div></div>
+<p>Switching backends is <code>--model local</code> or <code>--model groq</code>. Tool execution is policy-checked subprocess isolation, not a container sandbox: run it on repositories you trust.</p></section>
 
-<section id="evals"><div class="label">04 / EVALS</div>
-<h2>20 bug-fix tasks, with and without the planner role</h2>
-{ev_table}
-<p class="method"><b>Method.</b> Four small repos with five injected one-line bugs each. A task passes only if the agent finishes, the repo's own tests pass on an independent re-run, and no test file was edited. One run per task at temperature 0, 25-step limit. The ablation answers a design question (is a separate planner worth its tokens for this model?) and is not a claim about other models. The committed per-task tables are in <a href="{gh}/tree/main/evals/reports">evals/reports</a>.</p></section>
-
-<section id="limits"><div class="label">05 / METHOD AND LIMITATIONS</div>
-<h2>What this does and does not show</h2>
-{hosted}
-<p>The hosted demo is designed for a small bundled or user-supplied project, not arbitrary repositories: Lambda has no persistent disk beyond <code>/tmp</code>, and the API Gateway integration limit is 29 seconds, so a hosted run is capped at 10 steps or 20 seconds. The hosted backend is Groq through LiteLLM, not the local Ollama model used for everything measured on this page.</p>
-<p>All measured numbers come from a 7B local model on one laptop. They show that checkpointing, resume, limits and replay protection behave as designed; they do not show how a stronger model would score on the evals. Tool execution is policy-checked subprocess isolation, not a container sandbox: run it on repositories you trust.</p></section>
-
-<footer><a href="{gh}">GitHub repository</a> · <a href="{a.ci_run_url or gh + '/actions/workflows/ci.yml'}">{'CI run' if a.ci_run_url else 'CI workflow'}</a> · MIT licensed</footer>
-</main>
+<section id="hosted"><small>07 &nbsp; / &nbsp; HOSTED DEMO</small>
+<h2>It works once, and not reliably</h2>
+<p>The stack is deployed to AWS: a Lambda container image behind an API Gateway REST API, created by CloudFormation, with the image updated by GitHub Actions through an OIDC role. A request without the API key gets a 403. These are the three manual attempts I made after the second Groq key was added; the deploy workflow’s own smoke test also calls the endpoint and counts a rate limit as a pass.</p>
+{hosted_tbl}
+<p>The successful run fixed both bugs in {host["steps"]} steps and {host["tokens"]:,} tokens, {host["seconds"]} seconds inside the handler, on <code>{e(host["model"])}</code>, with calls alternating between two free-tier Groq accounts.</p>
+<aside><b>Why it is not reliable</b><br>Groq’s free tier allows 8,000 tokens per minute per account, and one fix run uses about {round(host["tokens"] / 1000)}k tokens, so a second run within about a minute usually hits the limit. A cold start adds four to nine seconds of initialisation, which can push a run past API Gateway’s 29-second ceiling. One success in three attempts is a record, not a success rate. A paid provider tier would remove the first problem and provisioned concurrency the second; I have not paid for either.</aside>
+</section>
+</main><footer>Ugendar Kethavath &nbsp; / &nbsp; Applied AI &nbsp; / &nbsp; <a href="{gh}">GitHub</a> &nbsp; / &nbsp; <a href="{gh}/actions/workflows/ci.yml">CI</a> &nbsp; / &nbsp; MIT licensed</footer>
+<script src="data.js"></script><script src="chart.js"></script>
 <script src="vendor/asciinema-player.min.js"></script>
 <script>
-AsciinemaPlayer.create('casts/approve.cast', document.getElementById('p1'), {{idleTimeLimit: 2, fit: 'width', theme: 'monokai', poster: 'npt:0:3'}});
-AsciinemaPlayer.create('casts/resume.cast', document.getElementById('p2'), {{idleTimeLimit: 2, fit: 'width', theme: 'monokai', poster: 'npt:0:3'}});
+for (const [id, f] of [['p1', 'approve'], ['p2', 'resume']])
+  AsciinemaPlayer.create('casts/' + f + '.cast', document.getElementById(id), {{idleTimeLimit: 2, fit: 'width', theme: 'ratchet', poster: 'npt:0:4'}})
 </script></body></html>"""
     (DOCS / "index.html").write_text(page)
-    print("wrote docs/index.html")
+    (DOCS / "chart.js").write_text("""document.querySelectorAll('.chartbox').forEach(box=>{
+  const d=DATA[box.dataset.chart],group=box.previousElementSibling,buttons=[...group.querySelectorAll('button')],out=box.querySelector('.chart')
+  function show(button){
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(button===b)))
+    const g=d.groups[buttons.indexOf(button)]
+    out.innerHTML=d.metrics.map((m,i)=>'<div><b>'+m.title+'</b>'+g.rows.map(r=>
+      '<div class="row"><span>'+r.label+'</span><strong>'+r.v[i].toLocaleString('en-US',{minimumFractionDigits:m.dp,maximumFractionDigits:m.dp})+m.unit+'</strong></div>'+
+      '<div class="track"><i style="width:'+Math.min(100,100*r.v[i]/g.scale[i])+'%"></i></div>').join('')+'</div>').join('')
+  }
+  buttons.forEach(b=>b.onclick=()=>show(b))
+  show(buttons[0])
+})
+""")
+    print("wrote docs/index.html, data.js, chart.js and CSVs")
 
 
 if __name__ == "__main__":

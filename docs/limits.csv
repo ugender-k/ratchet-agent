@@ -1,0 +1,4 @@
+limit,status,reason,steps,tokens,wall_s,partial_diff_chars,crashed
+max_steps=3,stopped,step limit reached (3/3),3,4641,9.0,378,False
+max_tokens=2500,stopped,token budget reached (2961/2500),2,2961,4.8,378,False
+max_seconds=6,stopped,time limit reached (6s/6s),3,4641,6.3,378,False

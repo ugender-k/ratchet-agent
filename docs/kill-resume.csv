@@ -1,0 +1,4 @@
+trial,killed_after_step,resume_first_step_s,resume_total_s,steps_repeated,tokens_after_kill,restart_total_s,restart_tokens,both_green
+1,2,4.5,10.86,0,8636,16.34,11594,True
+2,2,4.38,10.64,0,8633,15.77,11597,True
+3,2,3.59,9.84,0,8636,15.35,11594,True

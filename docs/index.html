@@ -1,69 +1,88 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ratchet: what happens when you kill a coding agent mid-task</title>
-<link rel="stylesheet" href="vendor/asciinema-player.css"><link rel="stylesheet" href="style.css"></head>
-<body><main>
-<header><div class="cat">APPLIED AI / AGENT ENGINEERING</div>
-<nav><a href="#demo">Demo</a> <a href="#architecture">Architecture</a> <a href="#measured">Measured</a> <a href="#evals">Evals</a> <a href="https://github.com/ugender-k/ratchet-agent">GitHub</a></nav></header>
-<h1>What happens when you kill a coding agent mid-task?</h1>
-<p class="lede">ratchet is a CLI coding agent that checkpoints its state after every step. This page shows what that buys: a SIGKILL after the first edit, then a resume that repeats no steps, plus the limits and replay guards around it. Every number below comes from a run on one laptop with a local 7B model.</p>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ratchet · Ugendar Kethavath</title>
+<meta name="description" content="A coding agent that checkpoints every step: what happens when it is killed mid-task, with recorded sessions and measurements.">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="vendor/asciinema-player.css">
+</head>
+<body>
+<header><b>Ugendar Kethavath</b><nav><a href="#resume">Resume</a><a href="#evals">Evals</a><a href="#demo">Demo</a><a href="#design">Architecture</a><a href="#hosted">Hosted</a><a href="https://github.com/ugender-k/ratchet-agent">GitHub ↗</a></nav></header>
+<main>
+<div class="intro"><small>APPLIED AI &nbsp; / &nbsp; AGENT ENGINEERING</small>
+<h1>A coding agent<br>you can kill</h1>
+<p>What happens when the process dies halfway through a task? ratchet checkpoints its state after every step, so a killed run continues from the last checkpoint. Everything below was measured on one Apple laptop with a local 7B model.</p></div>
 
-<section id="demo"><div class="label">01 / DEMO</div>
-<h2>Two recorded sessions</h2>
-<p><b>Clip 1, approval.</b> One task on a 2-file project with two seeded bugs: plan, tool calls, two human approvals of the proposed diffs, tests, final diff. Steps 6, tokens 11594, active agent time 14.5 s, playback length 28 s (idle gaps capped at 2 s), approval prompts 2.</p>
-<div id="p1" class="player"></div>
-<p><b>Clip 2, kill and resume.</b> The same task. The recording script sends SIGKILL to the process after the first edit is checkpointed; then <code>ratchet resume</code> continues from the checkpoint. The task finishes in 6 steps and 11597 tokens in total, counted across the kill; playback length 34 s (idle gaps capped at 2 s).</p>
-<div id="p2" class="player"></div>
-<p class="note">Watching a recording never calls a model. The recordings are real terminal sessions of the real CLI against a real local model; the recording script only types the commands, answers the approval prompts, and sends the kill signal.</p></section>
+<section id="resume">
+<small>01 &nbsp; / &nbsp; KILL AND RESUME</small>
+<h2>Resume, or start over</h2>
+<p>I sent SIGKILL after the first edit was checkpointed, then compared resuming with running the same task again from scratch. Choose a trial to compare.</p>
+<div class="controls" role="group" aria-label="Trial"><button>Trial 1</button><button>Trial 2</button><button>Trial 3</button><button>Median</button></div>
+<div class="chartbox" data-chart="resume"><div class="chart" aria-live="polite"></div></div>
+<noscript>Download the CSV below to read the measurements.</noscript>
+<p>Resume repeated no completed step in any of 3 trials. At the median it finished in 10.64 seconds against 15.77 for starting over, and spent 8,636 tokens instead of 11,594. The kill landed after step 2 each time, so the saving is the work done before it.</p>
+<aside><b>What the saving depends on</b><br>The earlier the kill, the less there is to save.</aside>
+<details><summary>Method and limitations</summary><p>3 trials, qwen2.5-coder:7b through Ollama on macOS-27.2.1-arm64-arm-64bit, Python 3.11.9. Each trial starts <code>ratchet run</code> on a two-file project with two seeded bugs, polls the checkpoint database and sends SIGKILL once the first edit is checkpointed. Resume time runs from launching <code>ratchet resume</code> until the process exits and includes interpreter start-up. The baseline runs the same task from scratch on a fresh copy of the project. “Steps repeated” counts step numbers printed after the resume that were already complete before the kill. One machine, one model, small n: an illustration of the mechanism, not a benchmark.</p></details>
+<a href="kill-resume.csv" download>Download trials ↓</a>
+</section>
 
-<section id="architecture"><div class="label">02 / ARCHITECTURE</div>
-<h2>Graph, checkpoints, and where the model runs</h2>
-<pre>START -&gt; plan -&gt; code -&gt; gate -&gt; act -&gt; observe -&gt; decide -&gt; code ...
-                |      |                     |
-                |      '- denied / rejected --'
-                '-- no tool call --&gt; verify -&gt; decide
-decide -&gt; finish -&gt; END      (limit hit, or tests verified green / red)
+<section id="replay">
+<small>02 &nbsp; / &nbsp; CRASH WINDOW</small>
+<h2>When the edit ran but the checkpoint did not</h2>
+<p>A process can die after a tool changed a file and before the graph saved the step. On resume the model repeats the call. Without protection the edit runs again, fails because its text is already gone, and the model is told a successful edit failed.</p>
+<div class="timing text"><table><thead><tr><th>After a crash between “tool ran” and “checkpoint saved”</th><th>No replay protection</th><th>Idempotency log</th></tr></thead><tbody><tr><td>Times the edit executed</td><td>3</td><td>2</td></tr><tr><td>What the model was told on replay</td><td>error EDIT_NO_MATCH: the successful edit is reported as failed</td><td>edited shop.py (cached result, not re-run)</td></tr><tr><td>Model steps to finish</td><td>8</td><td>8</td></tr><tr><td>Finished with tests green</td><td>yes</td><td>yes</td></tr></tbody></table></div>
+<p>The task needs two edits, so three executions means one edit ran twice. With the idempotency log the repeat returned the logged result and nothing ran again. This table measures the mechanism with a scripted stand-in model, not the 7B model. The crash is injected after the tool result is logged and before the checkpoint. The left column is the same graph with the log lookup disabled.</p>
+</section>
 
-state is checkpointed to SQLite after every node
-gate : permission scope, shell policy, interrupt() for human approval
-act  : idempotency log for mutating tools; one retry on retryable errors
-verify: the harness re-runs the tests itself</pre>
-<pre>Local experiment                       Hosted demo (deployed; limited by the provider's rate limit)
-ratchet CLI -&gt; LangGraph -&gt; tools        API Gateway (key, throttle, quota)
-              |  (in-process or MCP)         -&gt; Lambda container (throttled, no reservation)
-              '-&gt; LiteLLM -&gt; Ollama          -&gt; LangGraph -&gt; LiteLLM -&gt; Groq
-                  qwen2.5-coder:7b              small bundled or user-supplied project only</pre>
-<p>Both backends sit behind one LiteLLM interface: switching is <code>--model local</code> versus <code>--model groq</code>.</p></section>
+<section id="limits">
+<small>03 &nbsp; / &nbsp; LIMITS</small>
+<h2>Running out of budget is not a crash</h2>
+<p>Step, time and token limits are enforced inside the graph. A breach ends the run with the diff so far. I set each limit low enough to trigger it on the real model.</p>
+<div class="timing "><table><thead><tr><th>Limit</th><th>Ended as</th><th>Steps</th><th>Tokens</th><th>Wall (s)</th><th>Partial diff (chars)</th><th>Crashed</th></tr></thead><tbody><tr><td>max_steps=3</td><td>stopped</td><td>3</td><td>4641</td><td>9.0</td><td>378</td><td>no</td></tr><tr><td>max_tokens=2500</td><td>stopped</td><td>2</td><td>2961</td><td>4.8</td><td>378</td><td>no</td></tr><tr><td>max_seconds=6</td><td>stopped</td><td>3</td><td>4641</td><td>6.3</td><td>378</td><td>no</td></tr></tbody></table></div>
+<p>None of the runs raised an exception. The time limit is checked between steps, so a run can overshoot it by up to one model call.</p>
+<a href="limits.csv" download>Download limit runs ↓</a>
+</section>
 
-<section id="measured"><div class="label">03 / MEASURED</div>
-<h2>Kill, then resume or restart</h2>
-<table><thead><tr><th>Trial</th><th>Killed after step</th><th>Resume: first new step (s)</th><th>Resume: total (s)</th><th>Steps repeated</th><th>Resume tokens</th><th>Restart from scratch: total (s)</th><th>Restart tokens</th><th>Both finished green</th></tr></thead><tbody><tr><td>1</td><td>2</td><td>4.5</td><td>10.86</td><td>0</td><td>8636</td><td>16.34</td><td>11594</td><td>yes</td></tr><tr><td>2</td><td>2</td><td>4.38</td><td>10.64</td><td>0</td><td>8633</td><td>15.77</td><td>11597</td><td>yes</td></tr><tr><td>3</td><td>2</td><td>3.59</td><td>9.84</td><td>0</td><td>8636</td><td>15.35</td><td>11594</td><td>yes</td></tr><tr><td>median</td><td>2</td><td>4.38</td><td>10.64</td><td>0</td><td>8636</td><td>15.77</td><td>11594</td><td></td></tr></tbody></table>
-<p class="method"><b>Method.</b> 3 trials, qwen2.5-coder:7b through Ollama on macOS-27.2.1-arm64-arm-64bit, Python 3.11.9. A trial starts <code>ratchet run</code> on the 2-file project, polls the checkpoint database, and sends SIGKILL once the first edit has been checkpointed. First-step time runs from launching <code>ratchet resume</code> to the first new step line (it includes interpreter start-up); total time runs until the process exits. The restart baseline runs the same task again from scratch on a fresh copy of the project. "Steps repeated" counts step numbers in the resume output that were already completed before the kill. Resume tokens are the tokens spent after the kill. One machine, one model, small n; read these as an illustration of the mechanism, not a benchmark.</p>
+<section id="evals">
+<small>04 &nbsp; / &nbsp; EVALS</small>
+<h2>Does a separate planner pay for itself?</h2>
+<p>Twenty bug-fix tasks over four small repos, each with one injected bug. A task passes only if the agent finishes, the repo’s own tests pass on an independent re-run and no test file was edited. Choose a difficulty to compare the two configurations.</p>
+<div class="controls" role="group" aria-label="Difficulty"><button>All tasks</button><button>Easy</button><button>Medium</button><button>Hard</button></div>
+<div class="chartbox" data-chart="evals"><div class="chart" aria-live="polite"></div></div>
+<p>Planner and coder passed 7 of 20. Coder alone passed 8 of 20 and used 9% fewer tokens per task. Neither configuration solved a hard task.</p>
+<aside><b>What this does and does not say</b><br>For this 7B model on these tasks, the extra planning step did not help. It says nothing about stronger models, which I did not evaluate. A 7B local model fails most medium and hard bugs.</aside>
+<details><summary>Method and limitations</summary><p>One run per task at temperature 0 with a 25-step limit, qwen2.5-coder:7b through Ollama. Four repos (shop, mathlib, textutils, structs) with five bugs each, injected by an exact-once text swap so every task is a one-line diff. With one run per task, a difference of one task is within noise.</p></details>
+<a href="evals.csv" download>Download per-task results ↓</a>
+</section>
 
-<h2>Replay after a crash</h2>
-<table><thead><tr><th>Replay after a crash between &#x27;tool ran&#x27; and &#x27;checkpoint saved&#x27;</th><th>No replay protection</th><th>Idempotency log</th></tr></thead><tbody><tr><td>Times the edit was executed</td><td>3</td><td>2</td></tr><tr><td>What the model was told on replay</td><td>ERROR[EDIT_NO_MATCH] `search` matched 0 times (must be exact</td><td>edited shop.py
-[cached result: this exact call already succe</td></tr><tr><td>Model steps to finish</td><td>8</td><td>8</td></tr><tr><td>Finished with tests green</td><td>True</td><td>True</td></tr><tr><td>Resume wall time (ms)</td><td>2275</td><td>2261</td></tr></tbody></table>
-<p class="method"><b>Method.</b> This table measures the mechanism, so it uses a scripted stand-in model, not the 7B model. The crash is injected after the edit tool has run and its result has been logged but before the graph checkpoints the step. The "no replay protection" column is the same graph with the log lookup disabled. The task needs two edits, so 3 executions means one edit ran twice; the second run found its text already changed and the model was told its (successful) edit had failed.</p>
+<section id="demo"><small>05 &nbsp; / &nbsp; RECORDED SESSIONS</small><h2>Watch it work, then watch it die</h2>
+<p><b>Approval.</b> One task, two human approvals of proposed diffs, tests, final diff. 6 steps, 11,594 tokens, 14.5 seconds of agent time, 2 approval prompts.</p>
+<div class="cast" id="p1"></div>
+<p><b>Kill and resume.</b> The same task. The recording script sends SIGKILL after the first edit is checkpointed, then <code>ratchet resume</code> continues. The task finishes in 6 steps and 11,597 tokens in total, counted across the kill.</p>
+<div class="cast" id="p2"></div>
+<p>Playback is 28 and 34 seconds with idle gaps capped at two. These are real terminal sessions of the real CLI against a real local model. The recording script only types the commands, answers the approval prompts and sends the kill signal. Watching a recording never calls a model.</p></section>
 
-<h2>Limit breaches</h2>
-<table><thead><tr><th>Limit</th><th>Stopped as</th><th>Steps</th><th>Tokens</th><th>Wall (s)</th><th>Partial diff returned (chars)</th><th>Crash</th></tr></thead><tbody><tr><td>max_steps=3</td><td>stopped</td><td>3</td><td>4641</td><td>9.0</td><td>378</td><td>no</td></tr><tr><td>max_tokens=2500</td><td>stopped</td><td>2</td><td>2961</td><td>4.8</td><td>378</td><td>no</td></tr><tr><td>max_seconds=6</td><td>stopped</td><td>3</td><td>4641</td><td>6.3</td><td>378</td><td>no</td></tr></tbody></table>
-<p class="method"><b>Method.</b> Real model, the same task, each limit set low enough to trigger. "Stopped" is a normal terminal state with the diff so far, not an error; none of these runs raised an exception. The time limit is checked between steps, so the run can overshoot it by up to one model call.</p></section>
+<section id="design"><small>06 &nbsp; / &nbsp; ARCHITECTURE</small><h2>One graph, two places to run it</h2>
+<h3>The graph · checkpointed after every node</h3>
+<div class="flow"><div>Plan<em>Planner role, no tools</em></div><span>→</span><div>Code<em>One tool call per turn</em></div><span>→</span><div>Gate<em>Scope · shell policy · approval</em></div><span>→</span><div>Act<em>Idempotency log</em></div><span>→</span><div>Decide<em>Step · time · token limits</em></div></div>
+<p>When the model makes no tool call, a verify step re-runs the tests itself, so a claim of success is never trusted. Tools are served over MCP with read, write and exec scopes and typed errors.</p>
+<h3>Local experiment · measured</h3>
+<div class="flow"><div>ratchet CLI<em>LangGraph · SQLite checkpoints</em></div><span>→</span><div>LiteLLM<em>One model interface</em></div><span>→</span><div>Ollama<em>qwen2.5-coder:7b</em></div></div>
+<h3>Hosted demo · deployed, one run recorded</h3>
+<div class="flow"><div>API Gateway<em>Key · throttle · quota</em></div><span>→</span><div>Lambda container<em>Same graph · 3 GB</em></div><span>→</span><div>LiteLLM<em>Two keys, alternating</em></div><span>→</span><div>Groq<em>gpt-oss-120b</em></div></div>
+<p>Switching backends is <code>--model local</code> or <code>--model groq</code>. Tool execution is policy-checked subprocess isolation, not a container sandbox: run it on repositories you trust.</p></section>
 
-<section id="evals"><div class="label">04 / EVALS</div>
-<h2>20 bug-fix tasks, with and without the planner role</h2>
-<table><thead><tr><th>Configuration (qwen2.5-coder:7b, local)</th><th>Passed</th><th>Easy</th><th>Medium</th><th>Hard</th><th>Tokens (20 tasks)</th><th>Wall (min)</th></tr></thead><tbody><tr><td>planner + coder</td><td>7/20</td><td>5/8</td><td>2/9</td><td>0/3</td><td>1,008,003</td><td>10.7</td></tr><tr><td>coder only</td><td>8/20</td><td>6/8</td><td>2/9</td><td>0/3</td><td>915,112</td><td>9.2</td></tr></tbody></table>
-<p class="method"><b>Method.</b> Four small repos with five injected one-line bugs each. A task passes only if the agent finishes, the repo's own tests pass on an independent re-run, and no test file was edited. One run per task at temperature 0, 25-step limit. The ablation answers a design question (is a separate planner worth its tokens for this model?) and is not a claim about other models. The committed per-task tables are in <a href="https://github.com/ugender-k/ratchet-agent/tree/main/evals/reports">evals/reports</a>.</p></section>
-
-<section id="limits"><div class="label">05 / METHOD AND LIMITATIONS</div>
-<h2>What this does and does not show</h2>
-<p><b>Status of the hosted demo:</b> deployed to AWS (Lambda container image behind an API Gateway REST API, CloudFormation, image updates by GitHub Actions through an OIDC role). A request without the API key gets 403. One real hosted run on the bundled sample project, warm function: status done, tests passed True, 8 steps, 18,793 tokens, 11.7 s inside the handler, 12.43 s end to end, model groq/openai/gpt-oss-120b, calls alternating between two free-tier Groq keys from separate accounts.</p><p><b>It is not reliable under repeat use.</b> Groq's free tier allows 8,000 tokens per minute per account, and one fix run uses about 19,000 tokens across two accounts, so a second run started within about a minute of the first usually ends in a rate-limit error. A cold start adds 4 to 9 seconds of initialisation, which can push a run past API Gateway's 29-second limit (one of three attempts timed out for that reason). The single successful run above is the one recorded; it is not a success rate.</p>
-<p>The hosted demo is designed for a small bundled or user-supplied project, not arbitrary repositories: Lambda has no persistent disk beyond <code>/tmp</code>, and the API Gateway integration limit is 29 seconds, so a hosted run is capped at 10 steps or 20 seconds. The hosted backend is Groq through LiteLLM, not the local Ollama model used for everything measured on this page.</p>
-<p>All measured numbers come from a 7B local model on one laptop. They show that checkpointing, resume, limits and replay protection behave as designed; they do not show how a stronger model would score on the evals. Tool execution is policy-checked subprocess isolation, not a container sandbox: run it on repositories you trust.</p></section>
-
-<footer><a href="https://github.com/ugender-k/ratchet-agent">GitHub repository</a> · <a href="https://github.com/ugender-k/ratchet-agent/actions/workflows/ci.yml">CI workflow</a> · MIT licensed</footer>
-</main>
+<section id="hosted"><small>07 &nbsp; / &nbsp; HOSTED DEMO</small>
+<h2>It works once, and not reliably</h2>
+<p>The stack is deployed to AWS: a Lambda container image behind an API Gateway REST API, created by CloudFormation, with the image updated by GitHub Actions through an OIDC role. A request without the API key gets a 403. These are the three manual attempts I made after the second Groq key was added; the deploy workflow’s own smoke test also calls the endpoint and counts a rate limit as a pass.</p>
+<div class="timing text"><table><thead><tr><th>Attempt</th><th>Function state</th><th>Result</th><th>HTTP</th><th>Seconds</th></tr></thead><tbody><tr><td>1</td><td>Cold function</td><td>Timed out at the gateway</td><td>504</td><td>29.7</td></tr><tr><td>2</td><td>Warm, about a minute after attempt 1</td><td>Rate limited by Groq on both keys</td><td>502</td><td>18.2</td></tr><tr><td>3</td><td>Warm, 75 seconds after attempt 2</td><td>Fixed both bugs, tests passed</td><td>200</td><td>12.4</td></tr></tbody></table></div>
+<p>The successful run fixed both bugs in 8 steps and 18,793 tokens, 11.7 seconds inside the handler, on <code>groq/openai/gpt-oss-120b</code>, with calls alternating between two free-tier Groq accounts.</p>
+<aside><b>Why it is not reliable</b><br>Groq’s free tier allows 8,000 tokens per minute per account, and one fix run uses about 19k tokens, so a second run within about a minute usually hits the limit. A cold start adds four to nine seconds of initialisation, which can push a run past API Gateway’s 29-second ceiling. One success in three attempts is a record, not a success rate. A paid provider tier would remove the first problem and provisioned concurrency the second; I have not paid for either.</aside>
+</section>
+</main><footer>Ugendar Kethavath &nbsp; / &nbsp; Applied AI &nbsp; / &nbsp; <a href="https://github.com/ugender-k/ratchet-agent">GitHub</a> &nbsp; / &nbsp; <a href="https://github.com/ugender-k/ratchet-agent/actions/workflows/ci.yml">CI</a> &nbsp; / &nbsp; MIT licensed</footer>
+<script src="data.js"></script><script src="chart.js"></script>
 <script src="vendor/asciinema-player.min.js"></script>
 <script>
-AsciinemaPlayer.create('casts/approve.cast', document.getElementById('p1'), {idleTimeLimit: 2, fit: 'width', theme: 'monokai', poster: 'npt:0:3'});
-AsciinemaPlayer.create('casts/resume.cast', document.getElementById('p2'), {idleTimeLimit: 2, fit: 'width', theme: 'monokai', poster: 'npt:0:3'});
+for (const [id, f] of [['p1', 'approve'], ['p2', 'resume']])
+  AsciinemaPlayer.create('casts/' + f + '.cast', document.getElementById(id), {idleTimeLimit: 2, fit: 'width', theme: 'ratchet', poster: 'npt:0:4'})
 </script></body></html>
