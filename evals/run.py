@@ -2,6 +2,7 @@
 Writes evals/reports/<model>.md (human report) and evals/results/<model>.json (raw, untracked)."""
 import argparse
 import json
+import os
 import re
 import shutil
 import statistics as st
@@ -22,7 +23,7 @@ from tasks import PROMPT, TASKS  # noqa: E402
 
 def pytest_ok(repo: Path) -> bool:
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=repo,
-                          capture_output=True).returncode == 0
+                          capture_output=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}).returncode == 0
 
 
 def make_workdir(task: dict, root: Path) -> Path:

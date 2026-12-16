@@ -94,7 +94,8 @@ class Toolbox:
         return ToolResult.fail("NOT_FOUND", f"no such file {path!r}." + (f" Did you mean: {', '.join(near)}?" if near else " Use list_files."))
 
     def _run(self, argv: list[str]) -> ToolResult:
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.root), "LANG": "C.UTF-8"}  # no secrets reach tools
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.root), "LANG": "C.UTF-8",
+               "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
         try:
             r = subprocess.run(argv, cwd=self.root, env=env, capture_output=True, text=True, timeout=SHELL_TIMEOUT)
         except subprocess.TimeoutExpired:
