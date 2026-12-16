@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: ratchet hosted demo. Lambda (container image) behind an API Gateway REST API with an API key and usage plan. Scales to zero.
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: ECR image URI (digest-pinned) for the Lambda function
+  GroqApiKey:
+    Type: String
+    NoEcho: true
+  AlertEmail:
+    Type: String
+    Description: Receives the AWS Budget alert
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 1
+  ModelProfile:
+    Type: String
+    Default: groq
+
+Globals:
+  Function:
+    Timeout: 28   # API Gateway's integration limit is 29 s; the agent's own wall-clock cap (MAX_SECONDS) is lower
+
+Resources:
+  Function:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: ratchet-demo
+      PackageType: Image
+      ImageUri: !Ref ImageUri
+      MemorySize: 1024
+      ReservedConcurrentExecutions: 2   # a burst cannot fan out and exhaust the Groq free-tier rate limit
+      Environment:
+        Variables:
+          RATCHET_MODEL: !Ref ModelProfile
+          GROQ_API_KEY: !Ref GroqApiKey
+          MAX_STEPS: "10"
+          MAX_SECONDS: "20"
+          MAX_TOKENS: "40000"
+      Events:
+        Run:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /run
+            Method: post
+
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: demo
+      Auth:
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          UsagePlanName: ratchet-demo
+          Throttle: { RateLimit: 1, BurstLimit: 2 }
+          Quota: { Limit: 300, Period: MONTH }
+      MethodSettings:
+        - HttpMethod: "*"
+          ResourcePath: "/*"
+          ThrottlingRateLimit: 1
+          ThrottlingBurstLimit: 2
+
+  LogRetention:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/ratchet-demo
+      RetentionInDays: 14
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: ratchet-demo-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/demo/run"
+  ApiKeyId:
+    Value: !Ref ApiApiKey
+    Description: Fetch the value with `aws apigateway get-api-key --include-value --api-key <id>`
