@@ -1,5 +1,6 @@
 """Thin litellm wrapper: one call -> normalized Reply (text, <=1 tool call, usage, cost)."""
 import json
+import os
 from dataclasses import dataclass, field
 
 from .config import ModelConfig
@@ -35,6 +36,10 @@ def _call_from_text(text: str | None, names: set[str]) -> list[ToolCall]:
 class LLM:
     def __init__(self, cfg: ModelConfig):
         self.cfg = cfg
+        # RATCHET_API_KEYS="k1,k2": calls alternate between keys, and a rate-limited call is retried once on each other key.
+        # Only useful when the keys belong to separate provider accounts (limits are per account, not per key).
+        self.keys = [k.strip() for k in os.environ.get("RATCHET_API_KEYS", "").split(",") if k.strip()]
+        self._turn = 0
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None) -> Reply:
         import litellm  # lazy: ~2s import, and the MCP server / tests never need it
@@ -46,7 +51,18 @@ class LLM:
         if tools:
             kw.update(tools=tools, tool_choice="auto", parallel_tool_calls=False)
         # drop_params: providers that reject e.g. parallel_tool_calls ignore it instead of erroring
-        resp = litellm.completion(drop_params=True, **kw)
+        if not self.keys:
+            resp = litellm.completion(drop_params=True, **kw)
+        else:
+            order = [self.keys[(self._turn + i) % len(self.keys)] for i in range(len(self.keys))]
+            self._turn += 1
+            for i, key in enumerate(order):
+                try:
+                    resp = litellm.completion(drop_params=True, api_key=key, num_retries=0, **kw)
+                    break
+                except litellm.RateLimitError:
+                    if i == len(order) - 1:
+                        raise
         msg = resp.choices[0].message
         calls = []
         for tc in msg.tool_calls or []:

@@ -49,3 +49,4 @@ One line each: what was chosen, and why.
 - **Groq key as a Lambda environment variable**, passed from a GitHub Actions secret. Secrets Manager isn't free at rest and an env var is adequate for a demo of this size.
 - **GitHub OIDC role instead of stored AWS keys.** CI assumes a role scoped to this repo's `main` branch with only the ECR/Lambda actions it needs.
 - **CD updates function code to a digest-pinned image, smoke-tests, and rolls back** to the previous image if the smoke test fails.
+- **Two provider keys, one model.** Rate limits are per provider account, so `RATCHET_API_KEYS="k1,k2"` alternates calls between keys from separate accounts and retries a rate-limited call once on the other key. It raises the token-per-minute ceiling for a single run; it does not raise the monthly or per-account quota.

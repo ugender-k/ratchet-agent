@@ -9,6 +9,11 @@ Parameters:
   GroqApiKey:
     Type: String
     NoEcho: true
+  GroqApiKey2:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: Optional second key from a separate Groq account; calls alternate between the two to double the token-per-minute budget
   AlertEmail:
     Type: String
     Description: Receives the AWS Budget alert
@@ -18,6 +23,9 @@ Parameters:
   ModelProfile:
     Type: String
     Default: groq
+
+Conditions:
+  HasSecondKey: !Not [!Equals [!Ref GroqApiKey2, ""]]
 
 Globals:
   Function:
@@ -35,6 +43,7 @@ Resources:
         Variables:
           RATCHET_MODEL: !Ref ModelProfile
           GROQ_API_KEY: !Ref GroqApiKey
+          RATCHET_API_KEYS: !If [HasSecondKey, !Sub "${GroqApiKey},${GroqApiKey2}", ""]
           MAX_STEPS: "10"
           MAX_SECONDS: "20"
           MAX_TOKENS: "40000"
