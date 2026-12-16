@@ -44,7 +44,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default="ugender-k/ratchet-agent")
     ap.add_argument("--ci-run-url", default="")
-    ap.add_argument("--hosted", default="", help="path to docs/data/hosted.json if the hosted demo has been deployed")
+    ap.add_argument("--hosted", default=str(DOCS / "data" / "hosted.json"), help="path to docs/data/hosted.json if the hosted demo has been deployed")
     a = ap.parse_args()
     gh = f"https://github.com/{a.repo}"
     m = json.loads((DOCS / "data" / "measurements.json").read_text())
