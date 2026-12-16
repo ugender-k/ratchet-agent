@@ -7,7 +7,7 @@ model = "ollama_chat/qwen2.5-coder:7b"
 api_base = "http://localhost:11434"
 
 [models.groq]         # hosted demo: needs GROQ_API_KEY
-model = "groq/llama-3.3-70b-versatile"
+model = "groq/openai/gpt-oss-120b"
 
 [models.anthropic]    # needs ANTHROPIC_API_KEY
 model = "anthropic/claude-sonnet-4-5"

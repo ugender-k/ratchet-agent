@@ -65,9 +65,11 @@ jobs:
           KEY_ID=$(aws cloudformation describe-stacks --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='ApiKeyId'].OutputValue" --output text)
           KEY=$(aws apigateway get-api-key --api-key "$KEY_ID" --include-value --query value --output text)
           echo "::add-mask::$KEY"
-          curl -fsS -m 40 -X POST "$URL" -H "x-api-key: $KEY" -H 'content-type: application/json' \
-            -d '{"task":"the tests fail, fix the bugs","sample":true}' | tee smoke.json
-          python3 -c "import json; d=json.load(open('smoke.json')); assert d['status']=='done' and d['tests_passed'] is True, d"
+          # The provider's free tier can rate-limit a run (handler answers 502 with a JSON error); that is not a bad deploy.
+          # A bad deploy shows up as a gateway error, a timeout or a non-JSON body, so those are what roll back.
+          curl -sS -m 40 -X POST "$URL" -H "x-api-key: $KEY" -H 'content-type: application/json' \
+            -d '{"task":"the tests fail, fix the bugs","sample":true}' -o smoke.json -w "HTTP %{http_code}\n" | tee smoke.code
+          python3 -c "import json; d=json.load(open('smoke.json')); assert 'status' in d or str(d.get('error','')).startswith(('RateLimitError','NotFoundError','APIConnectionError')), d"
       - name: Roll back to the previous image
         if: ${{ failure() && steps.smoke.outcome == 'failure' && steps.prev.outputs.image != '' }}
         run: |

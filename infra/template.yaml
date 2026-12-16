@@ -30,7 +30,7 @@ Resources:
       FunctionName: ratchet-demo
       PackageType: Image
       ImageUri: !Ref ImageUri
-      MemorySize: 1024
+      MemorySize: 3008
       Environment:
         Variables:
           RATCHET_MODEL: !Ref ModelProfile
