@@ -1,0 +1,22 @@
+# Local development: the agent in a container, talking to Ollama on the host (no API calls, no cost).
+#   docker compose run --rm ratchet run "the tests fail, fix the bug" --repo /repo --auto-approve write
+# Mount the repo you want it to work on at /repo. Checkpoints persist in the `ratchet-data` volume.
+services:
+  ratchet:
+    build:
+      context: .
+      target: cli
+    environment:
+      RATCHET_MODEL: local
+      RATCHET_API_BASE: http://host.docker.internal:11434
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${REPO:-.}:/repo
+      - ratchet-data:/data
+    stdin_open: true
+    tty: true
+
+volumes:
+  ratchet-data:
