@@ -1,0 +1,225 @@
+"""Tool implementations. Every tool returns a ToolResult; failures are typed errors, never raw exceptions/tracebacks."""
+import ast
+import difflib
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import safety
+from . import TOOL_DEFS
+
+SHELL_TIMEOUT = 30
+MAX_OUT = 8000
+
+
+@dataclass
+class ToolResult:
+    ok: bool
+    output: str = ""
+    error_code: str = ""
+    message: str = ""
+    retryable: bool = False
+    cached: bool = False
+
+    @classmethod
+    def fail(cls, code: str, message: str, retryable: bool = False) -> "ToolResult":
+        return cls(False, "", code, message, retryable)
+
+    def to_dict(self) -> dict:
+        err = None if self.ok else {"error_code": self.error_code, "message": self.message, "retryable": self.retryable}
+        return {"ok": self.ok, "output": self.output, "error": err}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ToolResult":
+        e = d.get("error") or {}
+        return cls(d["ok"], d.get("output", ""), e.get("error_code", ""), e.get("message", ""), e.get("retryable", False))
+
+    def text(self) -> str:  # what the model sees
+        return self.output if self.ok else f"ERROR[{self.error_code}] {self.message} (retryable={str(self.retryable).lower()})"
+
+
+def _clip(s: str) -> str:
+    return s if len(s) <= MAX_OUT else s[:MAX_OUT] + f"\n...[truncated {len(s) - MAX_OUT} chars]"
+
+
+class Toolbox:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).resolve()
+        self.read: set[Path] = set()  # files the model has seen; edits/overwrites require a prior read
+
+    # ---- dispatch -------------------------------------------------------------------------------------------
+    def call(self, name: str, args: dict, approved: bool = False) -> ToolResult:
+        if name not in TOOL_DEFS:
+            return ToolResult.fail("UNKNOWN_TOOL", f"unknown tool {name!r}; available: {sorted(TOOL_DEFS)}")
+        if "_invalid_json" in args:
+            return ToolResult.fail("INVALID_ARGS", f"arguments were not valid JSON: {args['_invalid_json']}")
+        extra = {"approved": approved} if name == "run_shell" else {}
+        try:
+            return getattr(self, name)(**args, **extra)
+        except TypeError as e:
+            return ToolResult.fail("INVALID_ARGS", f"bad arguments for {name}: {e}")
+
+    def preview(self, name: str, args: dict) -> str | None:
+        """Unified diff a write would produce (for approval), or None if the call would be rejected anyway."""
+        try:
+            if name == "edit_file":
+                text = self._path(args["path"]).read_text()
+                if text.count(args["search"]) != 1 or not args["search"]:
+                    return None
+                return _diff(args["path"], text, text.replace(args["search"], args["replace"], 1))
+            if name == "write_file":
+                p = self._path(args["path"])
+                return _diff(args["path"], p.read_text() if p.is_file() else "", args["content"])
+            if name == "git_commit":
+                return self._run(["git", "diff", "HEAD"]).output or self._run(["git", "diff"]).output
+        except (OSError, ValueError, KeyError, UnicodeDecodeError):
+            return None
+        return None
+
+    # ---- helpers --------------------------------------------------------------------------------------------
+    def _path(self, path: str) -> Path:
+        p = (self.root / path).resolve()
+        if not p.is_relative_to(self.root):
+            raise ValueError(path)
+        return p
+
+    def _missing(self, path: str) -> ToolResult:
+        names = [str(p.relative_to(self.root)) for p in self.root.rglob("*.py") if ".git" not in p.parts]
+        near = difflib.get_close_matches(path, names, n=3)
+        return ToolResult.fail("NOT_FOUND", f"no such file {path!r}." + (f" Did you mean: {', '.join(near)}?" if near else " Use list_files."))
+
+    def _run(self, argv: list[str]) -> ToolResult:
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.root), "LANG": "C.UTF-8"}  # no secrets reach tools
+        try:
+            r = subprocess.run(argv, cwd=self.root, env=env, capture_output=True, text=True, timeout=SHELL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return ToolResult.fail("TIMEOUT", f"timed out after {SHELL_TIMEOUT}s", retryable=True)
+        except OSError as e:
+            return ToolResult.fail("TOOL_FAILED", str(e))
+        return ToolResult(True, _clip(f"exit={r.returncode}\n{r.stdout}{r.stderr}"))
+
+    # ---- read tools -----------------------------------------------------------------------------------------
+    def read_file(self, path: str) -> ToolResult:
+        try:
+            p = self._path(path)
+        except ValueError:
+            return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
+        if not p.is_file():
+            return self._missing(path)
+        try:
+            text = p.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            return ToolResult.fail("TOOL_FAILED", f"cannot read {path}: {e}")
+        self.read.add(p)
+        return ToolResult(True, _clip(text))
+
+    def list_files(self, path: str = ".") -> ToolResult:
+        try:
+            base = self._path(path)
+        except ValueError:
+            return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
+        if not base.is_dir():
+            return ToolResult.fail("NOT_FOUND", f"not a directory: {path}")
+        files = sorted(str(p.relative_to(self.root)) for p in base.rglob("*")
+                       if p.is_file() and not {".git", "__pycache__", ".venv"} & set(p.relative_to(self.root).parts))
+        return ToolResult(True, _clip("\n".join(files)))
+
+    def search(self, pattern: str) -> ToolResult:
+        if rg := shutil.which("rg"):
+            return self._run([rg, "-n", "--no-heading", "-e", pattern])
+        return self._run(["grep", "-rnE", "--exclude-dir=.git", "-e", pattern, "."])
+
+    def git_status(self) -> ToolResult:
+        return self._run(["git", "status", "--short"])
+
+    def git_diff(self) -> ToolResult:
+        return self._run(["git", "diff"])
+
+    # ---- write tools ----------------------------------------------------------------------------------------
+    def write_file(self, path: str, content: str) -> ToolResult:
+        try:
+            p = self._path(path)
+        except ValueError:
+            return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
+        if p.is_file() and p not in self.read:
+            return ToolResult.fail("NOT_READ", f"read_file({path!r}) before overwriting it")
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content)
+        except OSError as e:
+            return ToolResult.fail("TOOL_FAILED", str(e))
+        self.read.add(p)
+        return ToolResult(True, f"wrote {path} ({len(content)} chars)")
+
+    def edit_file(self, path: str, search: str, replace: str) -> ToolResult:
+        try:
+            p = self._path(path)
+        except ValueError:
+            return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
+        if not p.is_file():
+            return self._missing(path)
+        if p not in self.read:
+            return ToolResult.fail("NOT_READ", f"read_file({path!r}) before editing it")
+        try:
+            text = p.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            return ToolResult.fail("TOOL_FAILED", str(e))
+        n = text.count(search) if search else 0
+        if n == 0:
+            return ToolResult.fail("EDIT_NO_MATCH", "`search` matched 0 times (must be exactly 1). Re-read the file and use exact text.")
+        if n > 1:
+            at = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(re.escape(search), text)]
+            return ToolResult.fail("EDIT_AMBIGUOUS", f"`search` matched {n} times (must be exactly 1), at lines {at}: "
+                                   "include neighbouring lines to make it unique.")
+        p.write_text(text.replace(search, replace, 1))
+        return ToolResult(True, f"edited {path}")
+
+    def git_commit(self, message: str) -> ToolResult:
+        add = self._run(["git", "add", "-A"])
+        if not add.ok:
+            return add
+        r = self._run(["git", "-c", "user.name=ratchet", "-c", "user.email=ratchet@localhost", "commit", "-m", message])
+        return r if not r.ok or r.output.startswith("exit=0") else ToolResult.fail("TOOL_FAILED", r.output)
+
+    # ---- exec tools -----------------------------------------------------------------------------------------
+    def run_shell(self, cmd: str, approved: bool = False) -> ToolResult:
+        verdict, why = safety.classify(cmd)
+        if verdict == "deny":
+            return ToolResult.fail("POLICY_DENIED", f"{why}. Command not run: {cmd!r}")
+        if verdict == "ask" and not approved:
+            return ToolResult.fail("APPROVAL_REQUIRED", f"{why}; needs human approval. Command not run: {cmd!r}")
+        return self._run(shlex.split(cmd))  # shell=False: operators are inert even if the policy missed one
+
+    def run_tests(self) -> ToolResult:
+        r = self._run([sys.executable, "-m", "pytest", "-x", "-q", "--no-header", "-p", "no:cacheprovider"])
+        if r.ok and not r.output.startswith("exit=0"):
+            r.output += self._failing_sources(r.output)
+        return r
+
+    def _failing_sources(self, out: str) -> str:
+        """Append local modules imported by failing test files so the model sees the code under test."""
+        extra, seen = [], set()
+        for f in dict.fromkeys(re.findall(r"^(?:FAILED|ERROR) (\S+?\.py)", out, re.M)):
+            try:
+                tree = ast.parse(self._path(f).read_text())
+            except (OSError, ValueError, SyntaxError):
+                continue
+            mods = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
+            mods += [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and not n.level]
+            for m in mods:
+                for cand in (f"{m.replace('.', '/')}.py", f"{m.replace('.', '/')}/__init__.py"):
+                    p = self.root / cand
+                    if p.is_file() and p not in seen and not Path(cand).name.startswith("test_"):
+                        seen.add(p)
+                        self.read.add(p)
+                        extra.append(f"--- {cand} (imported by failing {f}) ---\n{p.read_text()}")
+        return _clip("\n\n" + "\n".join(extra)) if extra else ""
+
+
+def _diff(path: str, old: str, new: str) -> str:
+    return "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), f"a/{path}", f"b/{path}"))
