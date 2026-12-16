@@ -1,9 +1,121 @@
 # ratchet
 
-A checkpointed, resumable CLI coding agent. It reads and edits code, runs your tests, and keeps going until they pass;
-if the process dies mid-task, `ratchet resume` picks up from the last checkpoint instead of starting over.
+[![ci](https://github.com/ugender-k/ratchet-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/ugender-k/ratchet-agent/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A checkpointed, resumable CLI coding agent. Give it a task; it reads and edits code, runs your tests, and keeps going until they
+pass. If the process dies mid-task, `ratchet resume` continues from the last checkpoint instead of starting over.
+
+**Showcase page with recorded demos and measurements:** https://ugender-k.github.io/ratchet-agent/
+
+- **LangGraph** orchestration: `plan -> code -> gate -> act -> observe -> decide`, state checkpointed to SQLite after every node.
+- **Hard limits inside the graph**: max steps, active wall-clock time, token budget. A breach ends the run gracefully with the partial diff.
+- **Idempotent tool calls**: a replay after a crash returns the logged result instead of re-executing the edit.
+- **Human-in-the-loop** for writes, commits and off-allowlist shell commands; non-interactive runs pre-approve named action types only.
+- **Tools over MCP** with JSON schemas, read/write/exec permission scopes and typed error objects.
+- **Any model** through LiteLLM: local Ollama for development, Groq for the hosted demo, Anthropic/OpenAI by config.
+- **The harness never trusts "done"**: it re-runs the tests itself before reporting success.
+
+```
+ ratchet run "the tests fail, fix the bugs"
+   plan   1. run the tests  2. read the failing module  3. fix it
+   step 1 run_tests          step 2 edit_file  -> approval needed: diff shown, y/n
+   step 3 run_tests          step 4 edit_file  -> approval needed
+   step 5 run_tests          step 6 model finished   verify: tests pass
+```
+
+## Quickstart
 
 ```bash
-pip install .
-ratchet run "the tests fail, fix the bug" --repo path/to/repo
+pip install .                          # Python 3.11+
+ollama pull qwen2.5-coder:7b           # local default, no API key; or export GROQ_API_KEY=... and use --model groq
+
+cd path/to/your/git/repo               # needs a pytest suite
+ratchet run "the tests fail, fix the bug"
 ```
+
+| Command | What it does |
+|---|---|
+| `ratchet run "<task>" [--repo PATH] [--model local\|groq\|anthropic\|openai\|<litellm id>]` | Run a task. Each write shows a diff and asks for approval. |
+| `... --auto-approve write,commit` | Pre-approve those action types (`write`, `commit`, `shell`); there is no "all". |
+| `... --read-only` | Grant only the `read` scope (review tasks). |
+| `... --max-steps N --max-seconds S --max-tokens T` | Graph-enforced limits (defaults 25 / 300 / 200000). |
+| `... --via-mcp` | Route tool calls through the MCP server over stdio. |
+| `ratchet resume <task-id> [--approve\|--reject]` | Continue after a crash, a pending approval, or a limit stop (raise the limit). |
+| `ratchet tasks` | List recorded tasks. |
+| `ratchet mcp --repo PATH --scopes read,write,exec` | Run the MCP tool server. |
+
+Exit code 0 means the task finished **and** the tests pass. Checkpoints live in `~/.ratchet` (`RATCHET_HOME`). Model profiles:
+`src/ratchet/default.toml` (copy to `./ratchet.toml` to change).
+
+Docker: `docker compose run --rm ratchet run "the tests fail, fix the bug" --repo /repo` (mount a repo with `REPO=/path`; talks to Ollama on the host).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  S([start]) --> P[plan<br/>planner role]
+  P --> C[code<br/>coder role: one tool call]
+  C -->|tool call| G{gate<br/>scope, shell policy,<br/>human approval}
+  C -->|no tool call| V[verify<br/>harness re-runs tests]
+  G -->|allowed| A[act<br/>idempotency log]
+  G -->|denied / rejected| O
+  A --> O[observe]
+  O --> D{decide<br/>limits}
+  V --> D
+  D -->|continue| C
+  D -->|done / failed / stopped| F[finish<br/>partial diff] --> E([end])
+```
+
+State is a typed dict checkpointed after every node, so a process killed at any point resumes at the next node. Details and the
+reasoning behind each choice: [`decisions.md`](decisions.md). Agent-facing context for contributors: [`CLAUDE.md`](CLAUDE.md).
+
+### Local development vs the hosted demo
+
+One LiteLLM interface, two backends: Ollama (`qwen2.5-coder:7b`) for the CLI and tests; Groq for the hosted demo, which runs the
+same graph in an AWS Lambda container image behind API Gateway (`infra/`, `.github/workflows/cd.yml`). That split is the point of
+the provider layer: switching is `--model local` vs `--model groq`.
+
+**Hosted-demo scope (deliberate).** Lambda has a 15-minute cap and only ephemeral `/tmp`, and API Gateway's integration limit is
+29 seconds, so the demo works on a small bundled or user-supplied project (up to 40 files / 100 KB), with a run capped at 10 steps
+or 20 seconds. It is guarded by an API key, a 1 req/s throttle, a 300 requests/month quota, a stage-level throttle (the account limit of 10 concurrent executions leaves no room for a reservation), a
+per-request token budget and a $1 AWS Budget alert. Deleting the CloudFormation stacks removes everything.
+
+**Current status:** deployed and guarded, but it cannot complete a fix yet. The Groq key used here is on the free tier (8,000 tokens per minute on every model) and one fix run needs about 12,000, so hosted runs hit the provider's rate limit. A higher limit is the only change needed.
+
+## Testing, including non-determinism
+
+`pytest -m "not live"` runs offline: unit tests for each tool, the idempotency log and every limit; integration tests that drive
+the whole graph over a checked-in fixture project with known bugs using a scripted stand-in model; MCP tests against a real
+server process; and crash/resume tests (kill between tool effect and checkpoint, restart in a fresh process).
+
+Model output is not deterministic, so `tests/test_nondeterminism.py` runs the same task through randomized valid trajectories
+and asserts **structural** properties (tests green, only the expected file changed, bounded step count) instead of exact
+transcripts; `pytest -m live` repeats that with a real local model.
+
+## Evaluation
+
+20 bug-fix tasks over four toy repos (`python evals/run.py --model local`). Pass = the agent finished, the repo's own tests pass
+on an independent re-run, and no test file was edited. Results, per task, in [`evals/reports`](evals/reports).
+
+| Configuration (qwen2.5-coder:7b, local) | Passed | Easy | Medium | Hard | Tokens (20 tasks) |
+|---|---|---|---|---|---|
+| planner + coder | 7/20 | 5/8 | 2/9 | 0/3 | 1,008,003 |
+| coder only | 8/20 | 6/8 | 2/9 | 0/3 | 915,112 |
+
+One run per task at temperature 0, 25-step limit. The planner role did not help this model: it scored no higher and used more tokens. A 7B local model is weak at the medium and hard bugs; stronger models are expected to do better but have not been evaluated here.
+
+## Limitations
+
+- Tool execution is policy-checked subprocess isolation (allow/ask/deny list, stripped environment, cwd pinned, timeouts), not a
+  container sandbox. `pytest` runs repository code with your privileges. Use it on repositories you trust.
+- Python projects with pytest only; tests run in the agent's own Python environment.
+- Small local models are weak at subtle bugs; see the evaluation above. Anthropic/OpenAI profiles exist but have not been run
+  through the evals.
+- The shell policy is regex-based and conservative; it will deny some legitimate commands.
+- The checkpointer is SQLite (single machine). Postgres is the upgrade path for shared state.
+- `--via-mcp` keeps read-before-edit state in the server process, so after a resume the model may need to re-read a file once.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
