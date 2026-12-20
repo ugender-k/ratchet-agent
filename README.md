@@ -2,6 +2,7 @@
 
 [![ci](https://github.com/ugender-k/ratchet-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/ugender-k/ratchet-agent/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![M8ven Score](https://m8ven.ai/badge/mcp/ugender-k-ratchet-agent-dhh2yw?v=d4ed1db6be5abfb1ea15695ba212ae95)](https://m8ven.ai/mcp/ugender-k-ratchet-agent-dhh2yw?s=readme)
 
 A checkpointed, resumable CLI coding agent. Give it a task; it reads and edits code, runs your tests, and keeps going until they
 pass. If the process dies mid-task, `ratchet resume` continues from the last checkpoint instead of starting over.
