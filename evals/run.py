@@ -98,7 +98,7 @@ def report(rows: list[dict], model: str) -> str:
     runs = n // len({r["id"] for r in rows})
     out = [f"# Eval report: {model}", "",
            f"Tasks: {n // runs} bug-fix tasks over {len({r['repo'] for r in rows})} toy repos; success = agent finished, the repo's own tests pass "
-           "(re-run independently), and no test file was modified. {runs} run(s) per task, temperature 0.", "",
+           f"(re-run independently), and no test file was modified. {runs} run(s) per task, temperature 0.", "",
            "## Aggregate", "", f"- **Success: {len(ok)}/{n} ({100 * len(ok) / n:.0f}%)**"]
     if ok:
         out.append(f"- Turns to success: median {st.median(r['turns'] for r in ok):g}, mean {st.mean(r['turns'] for r in ok):.1f}")

@@ -1,6 +1,6 @@
 # Eval report: ollama_chat/qwen2.5-coder:7b
 
-Tasks: 25 bug-fix tasks over 5 toy repos; success = agent finished, the repo's own tests pass (re-run independently), and No test file was modified. 1 run(s) per task, temperature 0.
+Tasks: 25 bug-fix tasks over 5 toy repos; success = agent finished, the repo's own tests pass (re-run independently), and no test file was modified. 1 run(s) per task, temperature 0.
 
 ## Aggregate
 
