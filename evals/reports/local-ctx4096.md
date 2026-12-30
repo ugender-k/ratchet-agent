@@ -1,5 +1,7 @@
 # Eval report: ollama_chat/qwen2.5-coder:7b
 
+> Measured before the context fix: Ollama ran with a 4096-token window and silently truncated long prompts.
+
 Tasks: 20 bug-fix tasks over 4 toy repos; success = agent finished, the repo's own tests pass (re-run independently), and no test file was modified. One run per task, temperature 0.
 
 ## Aggregate
