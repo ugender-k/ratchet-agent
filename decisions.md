@@ -18,6 +18,10 @@ One line each: what was chosen, and why.
 - **Permission scopes (`read`, `write`, `exec`) are enforced twice**: in the graph's gate (a read-only task cannot write even if the model asks) and again in the MCP server, so a different client can't bypass them.
 - **Typed errors, not tracebacks.** Every tool returns `{ok, output, error: {error_code, message, retryable}}`. The orchestrator uses `retryable` to retry once; the model sees a compact `ERROR[CODE]` line.
 
+- **Tests and pytest config are read-only to the agent** (`--allow-test-edits` lifts it). They define "passing", so an agent that can rewrite them can fake success.
+- **The hosted demo runs only its own sample with a fixed task.** `run_tests` executes repository code as the same user as the handler, which can read the provider keys from `/proc`; no caller input reaches that code.
+- **`git_commit` takes only files the task changed**, so your uncommitted work and untracked secrets stay out.
+
 ## Idempotency
 - **Key = sha256(task id, tool, args, epoch)**, where epoch is the number of mutations already applied. The window being closed is "the tool ran, the process died before the checkpoint was saved": on replay the same key hits the log and the cached result is returned instead of re-running (which would fail or double-apply).
 - **Epoch is in the key** so a legitimately repeated call (edit A→B, revert, edit A→B again) is not mistaken for a replay.
@@ -44,7 +48,7 @@ One line each: what was chosen, and why.
 ## Packaging and deployment
 - **Multi-stage, architecture-aware Dockerfile.** The builder detects `uname -m` and fetches the matching ripgrep binary, so one file builds on Apple Silicon and x86_64. Two final targets: `cli` and `lambda`.
 - **Lambda container image behind API Gateway.** Scales to zero natively; no idle instance to start or stop.
-- **REST API (v1) rather than an HTTP API.** Usage plans, quotas and API keys exist only on REST APIs, and they are the abuse guard. Consequence: a 29-second integration ceiling, so the hosted demo caps a run at 10 steps / 20 s and works on a small bundled or user-supplied project.
+- **REST API (v1) rather than an HTTP API.** Usage plans, quotas and API keys exist only on REST APIs, and they are the abuse guard. Consequence: a 29-second integration ceiling, so the hosted demo caps a run at 10 steps / 20 s.
 - **Guards:** API key required, 1 req/s throttle with burst 2, 300 requests/month quota, a per-request token budget, and a $1 monthly AWS Budget alert.
 - **Groq key as a Lambda environment variable**, passed from a GitHub Actions secret. Secrets Manager isn't free at rest and an env var is adequate for a demo of this size.
 - **GitHub OIDC role instead of stored AWS keys.** CI assumes a role scoped to this repo's `main` branch with only the ECR/Lambda actions it needs.

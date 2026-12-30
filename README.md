@@ -39,7 +39,8 @@ ratchet run "the tests fail, fix the bug"
 |---|---|
 | `ratchet run "<task>" [--repo PATH] [--model local\|groq\|anthropic\|openai\|<litellm id>]` | Run a task. Each write shows a diff and asks for approval. |
 | `... --auto-approve write,commit` | Pre-approve those action types (`write`, `commit`, `shell`); there is no "all". |
-| `... --read-only` | Grant only the `read` scope (review tasks). |
+| `... --read-only` | Grant only the `read` scope (review tasks); no repository code is run. |
+| `... --allow-test-edits` | Let the agent write test files and pytest config (blocked by default). |
 | `... --max-steps N --max-seconds S --max-tokens T` | Graph-enforced limits (defaults 25 / 300 / 200000). |
 | `... --via-mcp` | Route tool calls through the MCP server over stdio. |
 | `ratchet resume <task-id> [--approve\|--reject]` | Continue after a crash, a pending approval, or a limit stop (raise the limit). |
@@ -78,8 +79,9 @@ same graph in an AWS Lambda container image behind API Gateway (`infra/`, `.gith
 the provider layer: switching is `--model local` vs `--model groq`.
 
 **Hosted-demo scope (deliberate).** Lambda has a 15-minute cap and only ephemeral `/tmp`, and API Gateway's integration limit is
-29 seconds, so the demo works on a small bundled or user-supplied project (up to 40 files / 100 KB), with a run capped at 10 steps
-or 20 seconds. It is guarded by an API key, a 1 req/s throttle, a 300 requests/month quota, a stage-level throttle (the account limit of 10 concurrent executions leaves no room for a reservation), a
+29 seconds, so a run is capped at 10 steps or 20 seconds.
+The demo runs only the bundled sample with a fixed task: running tests executes code next to the provider keys, so callers
+supply neither. It is guarded by an API key, a 1 req/s throttle, a 300 requests/month quota, a stage-level throttle (the account limit of 10 concurrent executions leaves no room for a reservation), a
 per-request token budget and a $1 AWS Budget alert. Deleting the CloudFormation stacks removes everything.
 
 **Current status:** deployed and working, with caveats. One recorded hosted run on the bundled sample fixed both bugs (8 steps, 18,793 tokens, 11.7 s in the handler) using two free-tier Groq keys from separate accounts. It is not reliable under repeat use: the free tier allows 8,000 tokens per minute per account, so a second run within about a minute usually hits the rate limit, and a cold start can push a run past API Gateway's 29-second limit.
