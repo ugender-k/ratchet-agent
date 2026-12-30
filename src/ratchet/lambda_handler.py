@@ -45,7 +45,8 @@ def handler(event: dict, context=None) -> dict:
     t0 = time.time()
     limits = Limits(max_steps=int(os.environ.get("MAX_STEPS", 15)), max_seconds=float(os.environ.get("MAX_SECONDS", 120)),
                     max_tokens=int(os.environ.get("MAX_TOKENS", 60_000)))
-    rt = Runtime(LLM(load_model_config(env={"RATCHET_MODEL": "groq", **os.environ})), repo, limits,
+    llm = LLM(load_model_config(env={"RATCHET_MODEL": "groq", **os.environ}), retries=0)  # no time to back off under 29 s
+    rt = Runtime(llm, repo, limits,
                  db_dir=repo.parent / "db")
     try:
         out = rt.start(TASK, auto_approve=["write"])
