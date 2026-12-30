@@ -12,6 +12,7 @@ class ModelConfig:
     api_base: str | None = None
     temperature: float = 0.0
     max_tokens: int = 4096
+    num_ctx: int | None = None  # Ollama only: its default (4096 on small machines) silently truncates prompts
 
 
 def read_config(path: str | Path = "ratchet.toml") -> dict:

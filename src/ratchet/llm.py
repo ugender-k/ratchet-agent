@@ -22,6 +22,7 @@ class Reply:
     completion_tokens: int = 0
     cost: float = 0.0  # USD, from litellm; 0.0 for unpriced (e.g. local) models
     raw_message: dict = field(default_factory=dict)  # append to history as-is
+    cut_off: bool = False  # the reply hit a length limit (output cap or context window)
 
 
 def _call_from_text(text: str | None, names: set[str]) -> list[ToolCall]:
@@ -60,6 +61,8 @@ class LLM:
 
         kw = dict(model=self.cfg.model, messages=messages,
                   temperature=self.cfg.temperature, max_tokens=self.cfg.max_tokens)
+        if self.cfg.num_ctx:
+            kw["num_ctx"] = self.cfg.num_ctx
         if self.cfg.api_base:
             kw["api_base"] = self.cfg.api_base
         if tools:
@@ -94,4 +97,4 @@ class LLM:
         if raw.get("tool_calls"):  # we run one call per turn; a second one left unanswered makes providers reject the history
             raw["tool_calls"] = raw["tool_calls"][:1]
         return Reply("" if calls and not msg.tool_calls else (msg.content or ""), calls[:1], u.prompt_tokens, u.completion_tokens, cost,
-                     raw)
+                     raw, getattr(resp.choices[0], "finish_reason", None) == "length")
