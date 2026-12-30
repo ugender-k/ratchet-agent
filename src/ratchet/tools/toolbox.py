@@ -1,6 +1,7 @@
 """Tool implementations. Every tool returns a ToolResult; failures are typed errors, never raw exceptions/tracebacks."""
 import ast
 import difflib
+import hashlib
 import os
 import re
 import shlex
@@ -73,16 +74,51 @@ class Toolbox:
         try:
             if name in ("edit_file", "write_file"):
                 p = self.resolve(args["path"])
-                if self._protected(p) or (p.is_file() and p not in self.read):
+                new = self._planned(name, args)
+                if new is None or self._protected(p) or (p.is_file() and p not in self.read):
                     return None
-                old = p.read_text() if p.is_file() else ""
-                if name == "write_file":
-                    return _diff(args["path"], old, args["content"])
-                if not args["search"] or old.count(args["search"]) != 1:
-                    return None
-                return _diff(args["path"], old, old.replace(args["search"], args["replace"], 1))
+                return _diff(args["path"], p.read_text() if p.is_file() else "", new)
             if name == "git_commit":
                 return self.changes(self.written) or None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        return None
+
+    def _planned(self, name: str, args: dict) -> str | None:
+        """The content a write would leave behind, or None if it would be rejected."""
+        if name == "write_file":
+            return args["content"]
+        text = self.resolve(args["path"]).read_text()
+        if not args["search"] or text.count(args["search"]) != 1:
+            return None
+        return text.replace(args["search"], args["replace"], 1)
+
+    # ---- crash recovery -------------------------------------------------------------------------------------
+    def intent(self, name: str, args: dict) -> str | None:
+        """Fingerprint of the state this call should produce, recorded before it runs."""
+        try:
+            if name in ("edit_file", "write_file"):
+                new = self._planned(name, args)
+                return None if new is None else hashlib.sha256(new.encode()).hexdigest()
+            if name == "git_commit":
+                return self._git("rev-parse", "HEAD").strip()
+            return "started" if name == "run_shell" else None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+
+    def recover(self, name: str, args: dict, expect: str) -> ToolResult | None:
+        """An earlier attempt died before logging its result. Return that result if the effect is there, else None."""
+        try:
+            if name in ("edit_file", "write_file"):
+                p = self.resolve(args["path"])
+                if hashlib.sha256(p.read_bytes()).hexdigest() == expect:
+                    return ToolResult(True, f"already applied to {args['path']}")
+            elif name == "git_commit":
+                if self._git("log", "-1", "--format=%P%n%B").split("\n", 1) == [expect, f"{args['message'].strip()}\n\n"]:
+                    return ToolResult(True, "already committed")
+            elif name == "run_shell":
+                return ToolResult.fail("INTERRUPTED", "this command was interrupted and may or may not have run; "
+                                       "check its effect before running it again")
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         return None
