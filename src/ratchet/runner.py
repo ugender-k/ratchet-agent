@@ -36,7 +36,8 @@ class Outcome:
 
     @property
     def ok(self) -> bool:
-        return self.status == "done" and bool(self.state.get("tests_passed"))
+        no_exec = "exec" not in self.state.get("scopes", ["exec"])  # read-only tasks never run the tests
+        return self.status == "done" and (no_exec or bool(self.state.get("tests_passed")))
 
 
 class Runtime:
@@ -44,14 +45,14 @@ class Runtime:
 
     def __init__(self, llm: Any, repo: str | Path, limits: Limits | None = None, db_dir: str | Path | None = None,
                  call_tool_factory: Callable | None = None, idem: IdempotencyLog | None = None,
-                 planner: bool = True):
+                 planner: bool = True, allow_test_edits: bool = False):
         d = Path(db_dir) if db_dir else home()
         d.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(d / "checkpoints.db"), check_same_thread=False)
         self.saver = SqliteSaver(self.conn)
         self.idem = idem or IdempotencyLog(d / "idempotency.db")
         self.llm = llm
-        self.toolbox = Toolbox(repo)
+        self.toolbox = Toolbox(repo, allow_test_edits)
         call_tool = call_tool_factory(self.toolbox) if call_tool_factory else None
         self.graph = build_graph(llm, self.toolbox, limits or Limits(), self.saver, self.idem, call_tool, planner=planner)
 

@@ -10,7 +10,8 @@ from .tools.toolbox import ToolResult
 
 
 class McpToolClient:
-    def __init__(self, repo, scopes: str = "read,write,exec"):
+    def __init__(self, repo, scopes: str = "read,write,exec", allow_test_edits: bool = False):
+        self._flags = ["--allow-test-edits"] if allow_test_edits else []
         self._loop = asyncio.new_event_loop()
         self._ready = threading.Event()
         self._error: BaseException | None = None
@@ -22,7 +23,7 @@ class McpToolClient:
     async def _main(self, repo: str, scopes: str) -> None:
         """Whole session lives in ONE task: anyio cancel scopes must be entered and exited by the same task."""
         self._stop = asyncio.Event()
-        params = StdioServerParameters(command=sys.executable, args=["-m", "ratchet", "mcp", "--repo", repo, "--scopes", scopes])
+        params = StdioServerParameters(command=sys.executable, args=["-m", "ratchet", "mcp", "--repo", repo, "--scopes", scopes, *self._flags])
         try:
             async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
                 await session.initialize()
