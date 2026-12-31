@@ -13,7 +13,7 @@ from langgraph.types import Command
 
 from .graph import Limits, build_graph, initial_state
 from .idempotency import IdempotencyLog
-from .tools.toolbox import Toolbox
+from .tools.toolbox import TEST_TIMEOUT, Toolbox
 
 ALL_SCOPES = ["read", "write", "exec"]
 
@@ -45,14 +45,15 @@ class Runtime:
 
     def __init__(self, llm: Any, repo: str | Path, limits: Limits | None = None, db_dir: str | Path | None = None,
                  call_tool_factory: Callable | None = None, idem: IdempotencyLog | None = None,
-                 planner: bool = True, allow_test_edits: bool = False):
+                 planner: bool = True, allow_test_edits: bool = False,
+                 test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT):
         d = Path(db_dir) if db_dir else home()
         d.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(d / "checkpoints.db"), check_same_thread=False)
         self.saver = SqliteSaver(self.conn)
         self.idem = idem or IdempotencyLog(d / "idempotency.db")
         self.llm = llm
-        self.toolbox = Toolbox(repo, allow_test_edits)
+        self.toolbox = Toolbox(repo, allow_test_edits, test_cmd, test_timeout)
         call_tool = call_tool_factory(self.toolbox) if call_tool_factory else None
         self.graph = build_graph(llm, self.toolbox, limits or Limits(), self.saver, self.idem, call_tool, planner=planner)
 

@@ -105,3 +105,35 @@ def test_interrupted_commit_and_command_are_not_repeated(tb, repo):
 def test_an_edit_that_changes_nothing_is_an_error(tb):
     tb.read_file("shop.py")
     assert code(tb.edit_file("shop.py", "if qty >= 10:", "if qty >= 10:")) == "EDIT_NO_CHANGE"
+
+
+def fake_venv(repo, body="#!/bin/sh\necho from-the-venv\n"):
+    bin_ = repo / ".venv" / "bin"
+    bin_.mkdir(parents=True)
+    (bin_ / "python").write_text(body)
+    (bin_ / "git").write_text("#!/bin/sh\necho hijacked\n")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+
+
+def test_tests_run_in_the_projects_own_venv_but_read_tools_never_do(repo):
+    fake_venv(repo)
+    tb = Toolbox(repo)
+    assert "from-the-venv" in tb.run_tests().output
+    assert "hijacked" not in tb.git_status().output
+    assert tb.write_file(".venv/lib/x.py", "").error_code == "PATH_ESCAPE"
+    assert ".venv" not in tb.list_files(".").output
+
+
+def test_custom_test_command_timeout_and_missing_runner(repo):
+    assert "shop.py" in Toolbox(repo, test_cmd="ls").run_tests().output
+    assert Toolbox(repo, test_cmd="sleep 5", test_timeout=0.2).run_tests().error_code == "TIMEOUT"
+    assert Toolbox(repo, test_cmd="'").run_tests().error_code == "NO_TEST_RUNNER"
+    fake_venv(repo, "#!/bin/sh\necho No module named pytest\nexit 1\n")
+    assert Toolbox(repo).run_tests().error_code == "NO_TEST_RUNNER"
+
+
+def test_long_output_keeps_the_summary_at_the_end(repo):
+    (repo / "big.txt").write_text("a" * 20000 + "THE-END")
+    out = Toolbox(repo).read_file("big.txt").output
+    assert out.endswith("THE-END") and len(out) < 9000

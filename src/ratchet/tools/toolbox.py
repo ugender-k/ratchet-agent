@@ -13,9 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import safety
+from ..repomap import SKIP
 from . import TOOL_DEFS
 
 SHELL_TIMEOUT = 30
+TEST_TIMEOUT = 120
+VENVS = (".venv", "venv")
 MAX_OUT = 8000
 
 
@@ -46,12 +49,19 @@ class ToolResult:
 
 
 def _clip(s: str) -> str:
-    return s if len(s) <= MAX_OUT else s[:MAX_OUT] + f"\n...[truncated {len(s) - MAX_OUT} chars]"
+    if len(s) <= MAX_OUT:
+        return s
+    half = MAX_OUT // 2  # keep both ends: test runners put the summary last
+    return f"{s[:half]}\n...[truncated {len(s) - MAX_OUT} chars]...\n{s[-half:]}"
 
 
 class Toolbox:
-    def __init__(self, root: str | Path, allow_test_edits: bool = False):
+    def __init__(self, root: str | Path, allow_test_edits: bool = False, test_cmd: str | None = None,
+                 test_timeout: float = TEST_TIMEOUT):
         self.root = Path(root).resolve()
+        self.test_cmd, self.test_timeout = test_cmd, test_timeout
+        # the project's own virtualenv, if it has one: that is where its dependencies are
+        self.venv = next((self.root / v for v in VENVS if (self.root / v / "bin" / "python").exists()), None)
         self.allow_test_edits = allow_test_edits
         self.read: set[Path] = set()  # files the model has seen; edits/overwrites require a prior read
         self.written: set[Path] = set()  # files this task changed; the only ones git_commit takes
@@ -75,7 +85,7 @@ class Toolbox:
             if name in ("edit_file", "write_file"):
                 p = self.resolve(args["path"])
                 new = self._planned(name, args)
-                if new is None or self._protected(p) or (p.is_file() and p not in self.read):
+                if new is None or self._in_venv(p) or self._protected(p) or (p.is_file() and p not in self.read):
                     return None
                 return _diff(args["path"], p.read_text() if p.is_file() else "", new)
             if name == "git_commit":
@@ -143,6 +153,9 @@ class Toolbox:
             raise ValueError(path)
         return p
 
+    def _in_venv(self, p: Path) -> bool:
+        return bool(set(VENVS) & set(p.relative_to(self.root).parts))
+
     def _protected(self, p: Path) -> bool:
         """Tests and pytest config decide what "passing" means, so the agent may not rewrite them unless allowed."""
         rel = p.relative_to(self.root)
@@ -151,9 +164,12 @@ class Toolbox:
             name in ("conftest.py", "pytest.ini", "tox.ini") or (name.startswith("test_") and name.endswith(".py"))
             or name.endswith("_test.py") or bool({"test", "tests"} & {d.lower() for d in rel.parts[:-1]}))
 
-    def _env(self) -> dict:
-        return {"PATH": os.environ.get("PATH", ""), "HOME": self._home.name, "LANG": "C.UTF-8",
-                "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
+    def _env(self, project: bool = False) -> dict:
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": self._home.name, "LANG": "C.UTF-8",
+               "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
+        if project and self.venv:  # exec tools only: read tools must never run a binary that lives in the repo
+            env.update(PATH=f"{self.venv / 'bin'}{os.pathsep}{env['PATH']}", VIRTUAL_ENV=str(self.venv))
+        return env
 
     def _git(self, *args: str) -> str:
         """Unclipped git stdout, '' on failure."""
@@ -165,15 +181,16 @@ class Toolbox:
         return r.stdout if r.returncode == 0 else ""
 
     def _missing(self, path: str) -> ToolResult:
-        names = [str(p.relative_to(self.root)) for p in self.root.rglob("*.py") if ".git" not in p.parts]
+        names = [str(p.relative_to(self.root)) for p in self.root.rglob("*.py") if not SKIP & set(p.relative_to(self.root).parts)]
         near = difflib.get_close_matches(path, names, n=3)
         return ToolResult.fail("NOT_FOUND", f"no such file {path!r}." + (f" Did you mean: {', '.join(near)}?" if near else " Use list_files."))
 
-    def _run(self, argv: list[str]) -> ToolResult:
+    def _run(self, argv: list[str], timeout: float = SHELL_TIMEOUT, project: bool = False) -> ToolResult:
         try:
-            r = subprocess.run(argv, cwd=self.root, env=self._env(), capture_output=True, text=True, timeout=SHELL_TIMEOUT)
+            r = subprocess.run(argv, cwd=self.root, env=self._env(project), capture_output=True, text=True,
+                               errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired:
-            return ToolResult.fail("TIMEOUT", f"timed out after {SHELL_TIMEOUT}s", retryable=True)
+            return ToolResult.fail("TIMEOUT", f"timed out after {timeout:g}s", retryable=True)
         except OSError as e:
             return ToolResult.fail("TOOL_FAILED", str(e))
         return ToolResult(True, _clip(f"exit={r.returncode}\n{r.stdout}{r.stderr}"))
@@ -201,7 +218,7 @@ class Toolbox:
         if not base.is_dir():
             return ToolResult.fail("NOT_FOUND", f"not a directory: {path}")
         files = sorted(str(p.relative_to(self.root)) for p in base.rglob("*")
-                       if p.is_file() and not {".git", "__pycache__", ".venv"} & set(p.relative_to(self.root).parts))
+                       if p.is_file() and not SKIP & set(p.relative_to(self.root).parts))
         return ToolResult(True, _clip("\n".join(files)))
 
     def search(self, pattern: str) -> ToolResult:
@@ -221,6 +238,8 @@ class Toolbox:
             p = self.resolve(path)
         except ValueError:
             return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
+        if self._in_venv(p):
+            return ToolResult.fail("PATH_ESCAPE", f"installed packages are read-only: {path}")
         if self._protected(p):
             return _test_protected(path)
         if p.is_file() and p not in self.read:
@@ -241,6 +260,8 @@ class Toolbox:
             return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
         if not p.is_file():
             return self._missing(path)
+        if self._in_venv(p):
+            return ToolResult.fail("PATH_ESCAPE", f"installed packages are read-only: {path}")
         if self._protected(p):
             return _test_protected(path)
         if p not in self.read:
@@ -281,10 +302,18 @@ class Toolbox:
             return ToolResult.fail("POLICY_DENIED", f"{why}. Command not run: {cmd!r}")
         if verdict == "ask" and not approved:
             return ToolResult.fail("APPROVAL_REQUIRED", f"{why}; needs human approval. Command not run: {cmd!r}")
-        return self._run(shlex.split(cmd))  # shell=False: operators are inert even if the policy missed one
+        return self._run(shlex.split(cmd), project=True)  # shell=False: operators are inert even if the policy missed one
 
     def run_tests(self) -> ToolResult:
-        r = self._run([sys.executable, "-m", "pytest", "-x", "-q", "--no-header", "-p", "no:cacheprovider"])
+        python = str(self.venv / "bin" / "python") if self.venv else sys.executable
+        try:
+            argv = shlex.split(self.test_cmd) if self.test_cmd else [
+                python, "-m", "pytest", "-x", "-q", "--no-header", "-p", "no:cacheprovider"]
+            r = self._run(argv, timeout=self.test_timeout, project=True)
+        except (ValueError, IndexError):
+            return ToolResult.fail("NO_TEST_RUNNER", f"cannot parse the test command {self.test_cmd!r}")
+        if r.ok and "No module named pytest" in r.output:
+            return ToolResult.fail("NO_TEST_RUNNER", f"pytest is not installed for {python}; install it or pass --test-cmd")
         if r.ok and not r.output.startswith("exit=0"):
             r.output += self._failing_sources(r.output)
         return r

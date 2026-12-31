@@ -35,3 +35,13 @@ def test_repomap_extracts_symbols_and_respects_budget():
     assert "class Stock:" in full and "def remove" in full
     small = repo_map(FIXTURE, 60)
     assert est_tokens(small) <= 80 and "more files not shown" in small
+
+
+def test_repomap_survives_unreadable_files_and_skips_environments(tmp_path):
+    (tmp_path / "ok.py").write_text("def fine():\n    pass\n")
+    (tmp_path / "latin.py").write_bytes(b"x = '\xe9'\n")
+    (tmp_path / "gone.py").symlink_to(tmp_path / "nowhere.py")
+    (tmp_path / "venv").mkdir()
+    (tmp_path / "venv" / "dep.py").write_text("def dep():\n    pass\n")
+    out = repo_map(tmp_path)
+    assert "fine" in out and "dep" not in out

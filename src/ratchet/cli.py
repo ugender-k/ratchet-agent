@@ -12,6 +12,7 @@ from .config import load_model_config
 from .graph import APPROVAL_CLASSES, Limits
 from .llm import LLM
 from .runner import ALL_SCOPES, Runtime
+from .tools.toolbox import TEST_TIMEOUT
 
 app = typer.Typer(help="ratchet: a checkpointed, resumable coding agent. It reads and edits code, runs your tests, and "
                        "never loses progress.", no_args_is_help=True, add_completion=False)
@@ -60,15 +61,18 @@ def _report(rt: Runtime, out) -> None:
 
 
 def _runtime(repo: Path, model: str | None, limits: Limits, via_mcp: bool = False, planner: bool = True,
-             allow_test_edits: bool = False) -> Runtime:
+             allow_test_edits: bool = False,
+             test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT) -> Runtime:
     env = {**os.environ, **({"RATCHET_MODEL": model} if model else {})}
     llm = LLM(load_model_config(env=env))
     factory = None
     if via_mcp:
         from .mcp_client import McpToolClient
 
-        factory = lambda tb: McpToolClient(tb.root, allow_test_edits=tb.allow_test_edits).call  # noqa: E731
-    return Runtime(llm, repo, limits, call_tool_factory=factory, planner=planner, allow_test_edits=allow_test_edits)
+        factory = lambda tb: McpToolClient(tb.root, allow_test_edits=tb.allow_test_edits, test_cmd=tb.test_cmd,  # noqa: E731
+                                           test_timeout=tb.test_timeout).call
+    return Runtime(llm, repo, limits, call_tool_factory=factory, planner=planner, allow_test_edits=allow_test_edits,
+                   test_cmd=test_cmd, test_timeout=test_timeout)
 
 
 @app.command()
@@ -81,6 +85,8 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
         via_mcp: bool = typer.Option(False, "--via-mcp", help="Call tools through the MCP server over stdio"),
         planner: bool = typer.Option(True, "--planner/--no-planner", help="Run the separate planner role first"),
         allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Let the agent write test files and pytest config"),
+        test_cmd: str = typer.Option(None, help="Command that runs the tests (default: pytest, in the repo's .venv if present)"),
+        test_timeout: float = typer.Option(TEST_TIMEOUT, help="Seconds one test run may take"),
         interactive: bool = typer.Option(None, help="Prompt for approvals (default: when stdin is a terminal)"),
         verbose: bool = typer.Option(False, "--verbose", "-v")):
     """Run the agent on a task."""
@@ -90,8 +96,10 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
         raise typer.Exit(2)
     try:
         settings: dict[str, Any] = {"model": model or os.environ.get("RATCHET_MODEL"), "max_steps": max_steps, "max_seconds": max_seconds,
-                    "max_tokens": max_tokens, "via_mcp": via_mcp, "planner": planner, "allow_test_edits": allow_test_edits}
-        rt = _runtime(repo, settings["model"], Limits(max_steps, max_seconds, max_tokens), via_mcp, planner, allow_test_edits)
+                    "max_tokens": max_tokens, "via_mcp": via_mcp, "planner": planner, "allow_test_edits": allow_test_edits,
+                    "test_cmd": test_cmd, "test_timeout": test_timeout}
+        rt = _runtime(repo, settings["model"], Limits(max_steps, max_seconds, max_tokens), via_mcp, planner, allow_test_edits,
+                      test_cmd, test_timeout)
         console.print(f"[bold]model[/bold] {rt.llm.cfg.model}  [bold]repo[/bold] {repo}")
         out = rt.start(task, scopes=["read"] if read_only else ALL_SCOPES,
                        auto_approve=[a for a in auto_approve.split(",") if a], on_event=_echo(verbose),
@@ -128,7 +136,8 @@ def resume(task_id: str = typer.Argument(..., help="Task id (see `ratchet tasks`
     given: dict[str, Any] = {"max_steps": max_steps, "max_seconds": max_seconds, "max_tokens": max_tokens}
     limits = Limits(**{k: v if v is not None else s.get(k, getattr(Limits, k)) for k, v in given.items()})
     rt = _runtime(Path(repo or saved["repo"]).resolve(), model or s.get("model"), limits, s.get("via_mcp", False),
-                  s.get("planner", True), s.get("allow_test_edits", False))
+                  s.get("planner", True), s.get("allow_test_edits", False),
+                  s.get("test_cmd"), s.get("test_timeout", TEST_TIMEOUT))
     try:
         out = rt.resume(match[0], decision=approve, on_event=_echo(verbose),
                         approver=_approver if (sys.stdin.isatty() if interactive is None else interactive) else None)
@@ -150,8 +159,10 @@ def tasks():
 @app.command()
 def mcp(repo: Path = typer.Option(Path("."), help="Repo the tools operate on"),
         scopes: str = typer.Option("read,write,exec", help="Comma list of scopes this server exposes"),
+        test_cmd: str = typer.Option(None, help="Command that runs the tests"),
+        test_timeout: float = typer.Option(TEST_TIMEOUT, help="Seconds one test run may take"),
         allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Allow writing test files and pytest config")):
     """Run the MCP tool server (stdio)."""
     from .mcp_server import serve
 
-    serve(repo.resolve(), set(scopes.split(",")), allow_test_edits)
+    serve(repo.resolve(), set(scopes.split(",")), allow_test_edits, test_cmd, test_timeout)
