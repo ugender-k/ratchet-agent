@@ -256,7 +256,11 @@ class Toolbox:
             at = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(re.escape(search), text)]
             return ToolResult.fail("EDIT_AMBIGUOUS", f"`search` matched {n} times (must be exactly 1), at lines {at}: "
                                    "include neighbouring lines to make it unique.")
-        p.write_text(text.replace(search, replace, 1))
+        new = text.replace(search, replace, 1)
+        if new == text:
+            return ToolResult.fail("EDIT_NO_CHANGE", "`replace` is identical to `search`, so nothing changed. "
+                                   "Write a different line, or re-read the file and look for the cause elsewhere.")
+        p.write_text(new)
         self.written.add(p)
         return ToolResult(True, f"edited {path}")
 

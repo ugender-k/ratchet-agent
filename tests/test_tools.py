@@ -83,7 +83,7 @@ def test_error_contract_shape(tb):
 def test_run_tests_includes_failing_sources_and_marks_them_read(tb):
     out = tb.run_tests().output
     assert not out.startswith("exit=0") and "shop.py (imported by failing test_shop.py)" in out
-    assert tb.edit_file("shop.py", "if qty >= 10:", "if qty >= 10:").ok  # counts as read
+    assert tb.edit_file("shop.py", "if qty >= 10:", "if qty > 10:").ok  # counts as read
 
 
 def test_preview_diff(tb):
@@ -100,3 +100,8 @@ def test_interrupted_commit_and_command_are_not_repeated(tb, repo):
     assert tb.git_commit("m").ok
     assert tb.recover("git_commit", {"message": "m"}, before).ok
     assert code(tb.recover("run_shell", {"cmd": "git push"}, "started")) == "INTERRUPTED"
+
+
+def test_an_edit_that_changes_nothing_is_an_error(tb):
+    tb.read_file("shop.py")
+    assert code(tb.edit_file("shop.py", "if qty >= 10:", "if qty >= 10:")) == "EDIT_NO_CHANGE"
