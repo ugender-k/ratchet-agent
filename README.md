@@ -45,6 +45,9 @@ ratchet run "the tests fail, fix the bug"
 | `... --via-mcp` | Route tool calls through the MCP server over stdio. |
 | `ratchet resume <task-id> [--approve\|--reject]` | Continue after a crash, a pending approval, or a limit stop (raise the limit). |
 | `ratchet tasks` | List recorded tasks. |
+| `ratchet show <task-id>` | Every tool call, its outcome and the final diff. |
+| `ratchet undo <task-id> [--force]` | Restore the files the task wrote (not commits or shell side effects). |
+| `... --test-cmd "..." --test-timeout S` | How to run the tests, and how long one run may take (default 120 s). |
 | `ratchet mcp --repo PATH --scopes read,write,exec` | Run the MCP tool server. |
 
 Exit code 0 means the task finished **and** the tests pass. Checkpoints live in `~/.ratchet` (`RATCHET_HOME`). Model profiles:
@@ -112,7 +115,8 @@ One run per task at temperature 0, 25-step limit. The planner role did not help 
 
 - Tool execution is policy-checked subprocess isolation (allow/ask/deny list, stripped environment, cwd pinned, timeouts), not a
   container sandbox. `pytest` runs repository code with your privileges. Use it on repositories you trust.
-- Python projects with pytest only; tests run in the agent's own Python environment.
+- Python is the only language mapped. Tests run with pytest in the project's `.venv` or `venv` if it has one (otherwise ratchet's
+  own Python); `--test-cmd` replaces the command.
 - Small local models are weak at subtle bugs; see the evaluation above. Anthropic/OpenAI profiles exist but have not been run
   through the evals.
 - The shell policy is regex-based and conservative; it will deny some legitimate commands.

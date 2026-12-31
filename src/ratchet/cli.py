@@ -161,11 +161,15 @@ def show(task_id: str = typer.Argument(..., help="Task id or unique prefix")):
     console.print(f"{tid}  {v.get('status')}  {v.get('reason', '')[:200]}\ngoal: {v.get('goal')}\nrepo: {v.get('repo')}\n"
                   f"steps={v.get('step')} tokens={v.get('tokens')} tests_passed={v.get('tests_passed')}", markup=False)
     for m in v.get("messages", [])[2:]:
+        text = str(m.get("content") or "").strip()
         if m.get("role") == "assistant":
-            for c in m.get("tool_calls") or []:
-                console.print(f"> {c['function']['name']} {c['function']['arguments'][:200]}", markup=False)
+            calls = [f"{c['function']['name']} {c['function']['arguments']}" for c in m.get("tool_calls") or []]
+            for line in calls or [" ".join(text.split())]:  # small models send the call as JSON text
+                console.print(f"> {line[:200]}", markup=False)
         else:
-            console.print(f"    {str(m.get('content', '')).strip().splitlines()[:1]}", markup=False)
+            if text.startswith("Result of "):
+                text = text.partition("\n")[2].strip()
+            console.print(f"    {text.partition(chr(10))[0][:200]}", markup=False)
     if v.get("final_diff"):
         console.print(Syntax(v["final_diff"], "diff", theme="ansi_dark"))
 

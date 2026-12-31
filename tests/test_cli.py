@@ -31,7 +31,7 @@ def test_show_and_undo(repo, home, monkeypatch):
     tid = cli.Runtime(llm, repo).start("fix", auto_approve=["write"]).task_id
 
     shown = CliRunner().invoke(cli.app, ["show", tid]).output
-    assert "> edit_file" in shown and "shop.py" in shown
+    assert "> edit_file" in shown and "edited shop.py" in shown
 
     (repo / "new.py").write_text("mine\n")  # edited by the user afterwards
     done = CliRunner().invoke(cli.app, ["undo", tid])
