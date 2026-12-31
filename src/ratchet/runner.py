@@ -1,5 +1,6 @@
 """Shared run/resume driver: builds the graph, streams it, handles human-in-the-loop interrupts. Used by the CLI, the evals
 and the Lambda handler so all three exercise the same code path."""
+import hashlib
 import os
 import sqlite3
 import time
@@ -11,7 +12,7 @@ from typing import Any, Callable
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from .graph import Limits, build_graph, initial_state
+from .graph import Limits, build_graph, file_sha, initial_state
 from .idempotency import IdempotencyLog
 from .tools.toolbox import TEST_TIMEOUT, Toolbox
 
@@ -67,6 +68,23 @@ class Runtime:
     def threads(self) -> list[str]:
         rows = self.conn.execute("SELECT thread_id, MAX(rowid) m FROM checkpoints GROUP BY thread_id ORDER BY m DESC").fetchall()
         return [r[0] for r in rows]
+
+    def undo(self, task_id: str, force: bool = False) -> tuple[list[str], list[str]]:
+        """Put back the files the task wrote. Returns (restored, skipped because changed since). Commits and shell
+        side effects are not undone."""
+        v = self.values(task_id)
+        restored, skipped = [], []
+        for rel, old in v.get("originals", {}).items():
+            path = self.toolbox.resolve(rel)
+            now, left = file_sha(path), v.get("left", {}).get(rel)
+            if left is None or now == (None if old is None else hashlib.sha256(old.encode()).hexdigest()):
+                continue  # never written (rejected or failed), or already back
+            if now != left and not force:
+                skipped.append(rel)
+                continue
+            path.unlink(missing_ok=True) if old is None else path.write_bytes(old.encode())
+            restored.append(rel)
+        return restored, skipped
 
     # ---- driving -------------------------------------------------------------------------------------------
     def start(self, goal: str, task_id: str | None = None, scopes: list[str] | None = None, auto_approve: list[str] | None = None,

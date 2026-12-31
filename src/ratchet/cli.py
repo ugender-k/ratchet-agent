@@ -125,11 +125,8 @@ def resume(task_id: str = typer.Argument(..., help="Task id (see `ratchet tasks`
     """Resume from the last checkpoint: after a crash/kill, a pending approval, or a limit stop (raise the limits)."""
     probe = Runtime(None, ".", Limits())
     try:
-        match = [t for t in probe.threads() if t.startswith(task_id)]
-        if len(match) != 1:
-            console.print(f"[red]error:[/red] {'no' if not match else 'ambiguous'} task {task_id!r}. See: ratchet tasks")
-            raise typer.Exit(2)
-        saved = probe.values(match[0])
+        tid = _find(probe, task_id)
+        saved = probe.values(tid)
     finally:
         probe.close()
     s = saved.get("settings") or {}
@@ -139,12 +136,53 @@ def resume(task_id: str = typer.Argument(..., help="Task id (see `ratchet tasks`
                   s.get("planner", True), s.get("allow_test_edits", False),
                   s.get("test_cmd"), s.get("test_timeout", TEST_TIMEOUT))
     try:
-        out = rt.resume(match[0], decision=approve, on_event=_echo(verbose),
+        out = rt.resume(tid, decision=approve, on_event=_echo(verbose),
                         approver=_approver if (sys.stdin.isatty() if interactive is None else interactive) else None)
     except Exception as e:
         console.print(f"[red]error:[/red] {type(e).__name__}: {str(e)[:300]}")
         raise typer.Exit(2) from None
     _report(rt, out)
+
+
+def _find(rt: Runtime, task_id: str) -> str:
+    match = [t for t in rt.threads() if t.startswith(task_id)]
+    if len(match) != 1:
+        console.print(f"[red]error:[/red] {'no' if not match else 'ambiguous'} task {task_id!r}. See: ratchet tasks")
+        raise typer.Exit(2)
+    return match[0]
+
+
+@app.command()
+def show(task_id: str = typer.Argument(..., help="Task id or unique prefix")):
+    """What a task did: every tool call, its outcome, and the final diff."""
+    rt = Runtime(None, ".", Limits())
+    tid = _find(rt, task_id)
+    v = rt.values(tid)
+    console.print(f"{tid}  {v.get('status')}  {v.get('reason', '')[:200]}\ngoal: {v.get('goal')}\nrepo: {v.get('repo')}\n"
+                  f"steps={v.get('step')} tokens={v.get('tokens')} tests_passed={v.get('tests_passed')}", markup=False)
+    for m in v.get("messages", [])[2:]:
+        if m.get("role") == "assistant":
+            for c in m.get("tool_calls") or []:
+                console.print(f"> {c['function']['name']} {c['function']['arguments'][:200]}", markup=False)
+        else:
+            console.print(f"    {str(m.get('content', '')).strip().splitlines()[:1]}", markup=False)
+    if v.get("final_diff"):
+        console.print(Syntax(v["final_diff"], "diff", theme="ansi_dark"))
+
+
+@app.command()
+def undo(task_id: str = typer.Argument(..., help="Task id or unique prefix"),
+         force: bool = typer.Option(False, "--force", help="Also restore files you have changed since")):
+    """Restore the files a task wrote. Commits and shell side effects stay."""
+    probe = Runtime(None, ".", Limits())
+    tid = _find(probe, task_id)
+    repo = probe.values(tid)["repo"]
+    probe.close()
+    restored, skipped = Runtime(None, repo, Limits()).undo(tid, force)
+    console.print(f"restored: {', '.join(restored) or 'nothing'}", markup=False)
+    if skipped:
+        console.print(f"left alone, changed since the task (use --force): {', '.join(skipped)}", markup=False)
+        raise typer.Exit(1)
 
 
 @app.command()
