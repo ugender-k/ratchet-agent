@@ -34,6 +34,7 @@ class Term:
         if self.pid == 0:
             os.chdir(cwd)
             os.execve("/bin/bash", ["bash", "--norc", "--noprofile"], {**env, "PS1": "$ ", "TERM": "xterm-256color",
+                                                                        "BASH_SILENCE_DEPRECATION_WARNING": "1",
                                                                         "COLUMNS": str(COLS), "LINES": str(ROWS)})
         import fcntl
         import struct

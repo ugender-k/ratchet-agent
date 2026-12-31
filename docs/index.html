@@ -20,7 +20,7 @@
 <div class="controls" role="group" aria-label="Trial"><button>Trial 1</button><button>Trial 2</button><button>Trial 3</button><button>Median</button></div>
 <div class="chartbox" data-chart="resume"><div class="chart" aria-live="polite"></div></div>
 <noscript>Download the CSV below to read the measurements.</noscript>
-<p>Resume repeated no completed step in any of 3 trials. At the median it finished in 10.64 seconds against 15.77 for starting over, and spent 8,636 tokens instead of 11,594. The kill landed after step 2 each time, so the saving is the work done before it.</p>
+<p>Resume repeated no completed step in any of 3 trials. At the median it finished in 10.34 seconds against 16.3 for starting over, and spent 8,636 tokens instead of 11,594. The kill landed after step 2 each time, so the saving is the work done before it.</p>
 <aside><b>What the saving depends on</b><br>The earlier the kill, the less there is to save.</aside>
 <details><summary>Method and limitations</summary><p>3 trials, qwen2.5-coder:7b through Ollama on macOS-27.2.1-arm64-arm-64bit, Python 3.11.9. Each trial starts <code>ratchet run</code> on a two-file project with two seeded bugs, polls the checkpoint database and sends SIGKILL once the first edit is checkpointed. Resume time runs from launching <code>ratchet resume</code> until the process exits and includes interpreter start-up. The baseline runs the same task from scratch on a fresh copy of the project. “Steps repeated” counts step numbers printed after the resume that were already complete before the kill. One machine, one model, small n: an illustration of the mechanism, not a benchmark.</p></details>
 <a href="kill-resume.csv" download>Download trials ↓</a>
@@ -31,14 +31,14 @@
 <h2>When the edit ran but the checkpoint did not</h2>
 <p>A process can die after a tool changed a file and before the graph saved the step. On resume the model repeats the call. Without protection the edit runs again, fails because its text is already gone, and the model is told a successful edit failed.</p>
 <div class="timing text"><table><thead><tr><th>After a crash between “tool ran” and “checkpoint saved”</th><th>No replay protection</th><th>Idempotency log</th></tr></thead><tbody><tr><td>Times the edit executed</td><td>3</td><td>2</td></tr><tr><td>What the model was told on replay</td><td>error EDIT_NO_MATCH: the successful edit is reported as failed</td><td>edited shop.py (cached result, not re-run)</td></tr><tr><td>Model steps to finish</td><td>8</td><td>8</td></tr><tr><td>Finished with tests green</td><td>yes</td><td>yes</td></tr></tbody></table></div>
-<p>The task needs two edits, so three executions means one edit ran twice. With the idempotency log the repeat returned the logged result and nothing ran again. This table measures the mechanism with a scripted stand-in model, not the 7B model. The crash is injected after the tool result is logged and before the checkpoint. The left column is the same graph with the log lookup disabled.</p>
+<p>The task needs two edits, so three executions means one edit ran twice. With the idempotency log the repeat returned the logged result and nothing ran again. This table measures the mechanism with a scripted stand-in model, not the 7B model. The crash is injected after the tool result is logged and before the checkpoint. The left column is the same graph with the log lookup disabled. A second window, a kill after the edit but before the log write, is closed by recording the intended file contents first; a test covers it and this table does not.</p>
 </section>
 
 <section id="limits">
 <small>03 &nbsp; / &nbsp; LIMITS</small>
 <h2>Running out of budget is not a crash</h2>
 <p>Step, time and token limits are enforced inside the graph. A breach ends the run with the diff so far. I set each limit low enough to trigger it on the real model.</p>
-<div class="timing "><table><thead><tr><th>Limit</th><th>Ended as</th><th>Steps</th><th>Tokens</th><th>Wall (s)</th><th>Partial diff (chars)</th><th>Crashed</th></tr></thead><tbody><tr><td>max_steps=3</td><td>stopped</td><td>3</td><td>4641</td><td>9.0</td><td>378</td><td>no</td></tr><tr><td>max_tokens=2500</td><td>stopped</td><td>2</td><td>2961</td><td>4.8</td><td>378</td><td>no</td></tr><tr><td>max_seconds=6</td><td>stopped</td><td>3</td><td>4641</td><td>6.3</td><td>378</td><td>no</td></tr></tbody></table></div>
+<div class="timing "><table><thead><tr><th>Limit</th><th>Ended as</th><th>Steps</th><th>Tokens</th><th>Wall (s)</th><th>Partial diff (chars)</th><th>Crashed</th></tr></thead><tbody><tr><td>max_steps=3</td><td>stopped</td><td>3</td><td>4641</td><td>10.3</td><td>378</td><td>no</td></tr><tr><td>max_tokens=2500</td><td>stopped</td><td>2</td><td>2961</td><td>7.5</td><td>378</td><td>no</td></tr><tr><td>max_seconds=6</td><td>stopped</td><td>3</td><td>4641</td><td>7.3</td><td>378</td><td>no</td></tr></tbody></table></div>
 <p>None of the runs raised an exception. The time limit is checked between steps, so a run can overshoot it by up to one model call.</p>
 <a href="limits.csv" download>Download limit runs ↓</a>
 </section>
@@ -46,12 +46,13 @@
 <section id="evals">
 <small>04 &nbsp; / &nbsp; EVALS</small>
 <h2>Does a separate planner pay for itself?</h2>
-<p>Twenty bug-fix tasks over four small repos, each with one injected bug. A task passes only if the agent finishes, the repo’s own tests pass on an independent re-run and no test file was edited. Choose a difficulty to compare the two configurations.</p>
+<p>25 bug-fix tasks over 5 small repos, each with one injected bug. A task passes only if the agent finishes, the repo’s own tests pass on an independent re-run and no test file was edited. Choose a difficulty to compare the two configurations.</p>
 <div class="controls" role="group" aria-label="Difficulty"><button>All tasks</button><button>Easy</button><button>Medium</button><button>Hard</button></div>
 <div class="chartbox" data-chart="evals"><div class="chart" aria-live="polite"></div></div>
-<p>Planner and coder passed 7 of 20. Coder alone passed 8 of 20 and used 9% fewer tokens per task. Neither configuration solved a hard task.</p>
-<aside><b>What this does and does not say</b><br>For this 7B model on these tasks, the extra planning step did not help. It says nothing about stronger models, which I did not evaluate. A 7B local model fails most medium and hard bugs.</aside>
-<details><summary>Method and limitations</summary><p>One run per task at temperature 0 with a 25-step limit, qwen2.5-coder:7b through Ollama. Four repos (shop, mathlib, textutils, structs) with five bugs each, injected by an exact-once text swap so every task is a one-line diff. With one run per task, a difference of one task is within noise.</p></details>
+<p>Planner and coder passed 9 of 25; the coder alone passed 10. On hard tasks they passed 0 and 0 of 4. Of the 16 failures with the planner, 15 ran out of steps, usually by editing the same lines back and forth.</p>
+<aside><b>What this does and does not say</b><br>For this 7B model on these tasks, the extra planning step made no clear difference. It says nothing about stronger models, which I did not evaluate.</aside>
+<p><b>A guess that was wrong.</b> The first version of this page was measured while Ollama was silently truncating prompts at 4,096 tokens. I expected that to explain many failures. With a 16,000-token window, on the same 20 tasks the planner configuration still passed 7: the limit is elsewhere.</p>
+<details><summary>Method and limitations</summary><p>One run per task at temperature 0 with a 25-step limit, qwen2.5-coder:7b through Ollama. Repos: billing, mathlib, shop, structs, textutils. Each bug is an exact-once text swap. Some tasks in the billing repo require following an import from the file under test to the file with the bug. With one run per task, a difference of one or two tasks is within noise.</p></details>
 <a href="evals.csv" download>Download per-task results ↓</a>
 </section>
 
@@ -60,7 +61,7 @@
 <div class="cast" id="p1"></div>
 <p><b>Kill and resume.</b> The same task. The recording script sends SIGKILL after the first edit is checkpointed, then <code>ratchet resume</code> continues. The task finishes in 6 steps and 11,597 tokens in total, counted across the kill.</p>
 <div class="cast" id="p2"></div>
-<p>Playback is 28 and 34 seconds with idle gaps capped at two. These are real terminal sessions of the real CLI against a real local model. The recording script only types the commands, answers the approval prompts and sends the kill signal. Watching a recording never calls a model.</p></section>
+<p>Playback is 27 and 34 seconds with idle gaps capped at two. These are real terminal sessions of the real CLI against a real local model. The recording script only types the commands, answers the approval prompts and sends the kill signal. Watching a recording never calls a model.</p></section>
 
 <section id="design"><small>06 &nbsp; / &nbsp; ARCHITECTURE</small><h2>One graph, two places to run it</h2>
 <h3>The graph · checkpointed after every node</h3>
@@ -74,6 +75,7 @@
 
 <section id="hosted"><small>07 &nbsp; / &nbsp; HOSTED DEMO</small>
 <h2>It works once, and not reliably</h2>
+<p><b>Currently paused.</b> The API key is disabled. The demo now runs only its bundled sample with a fixed task: an audit showed that caller-supplied code could read the provider keys.</p>
 <p>The stack is deployed to AWS: a Lambda container image behind an API Gateway REST API, created by CloudFormation, with the image updated by GitHub Actions through an OIDC role. A request without the API key gets a 403. These are the three manual attempts I made after the second Groq key was added; the deploy workflow’s own smoke test also calls the endpoint and counts a rate limit as a pass.</p>
 <div class="timing text"><table><thead><tr><th>Attempt</th><th>Function state</th><th>Result</th><th>HTTP</th><th>Seconds</th></tr></thead><tbody><tr><td>1</td><td>Cold function</td><td>Timed out at the gateway</td><td>504</td><td>29.7</td></tr><tr><td>2</td><td>Warm, about a minute after attempt 1</td><td>Rate limited by Groq on both keys</td><td>502</td><td>18.2</td></tr><tr><td>3</td><td>Warm, 75 seconds after attempt 2</td><td>Fixed both bugs, tests passed</td><td>200</td><td>12.4</td></tr></tbody></table></div>
 <p>The successful run fixed both bugs in 8 steps and 18,793 tokens, 11.7 seconds inside the handler, on <code>groq/openai/gpt-oss-120b</code>, with calls alternating between two free-tier Groq accounts.</p>

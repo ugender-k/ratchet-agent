@@ -27,6 +27,10 @@ One line each: what was chosen, and why.
 - **Epoch is in the key** so a legitimately repeated call (edit A→B, revert, edit A→B again) is not mistaken for a replay.
 - **Only successes are logged.** Failed calls must stay free to retry.
 
+- **Intent is recorded before a mutating tool runs** (the hash of the file it should produce, or HEAD before a commit). That closes the window between the effect and the log write. An interrupted shell command cannot be verified, so it is reported as `INTERRUPTED` and not repeated.
+- **Mutating tools are never auto-retried.** A command that timed out may already have acted.
+- **`undo` restores from originals saved in the checkpoint**, taken in `gate` so they are durable before `act` writes. It skips files changed since, and does not reverse commits or shell side effects.
+
 ## Tools and MCP
 - **One tool registry** feeds the LLM function schemas, the scopes and the MCP server, so the contract can't drift between them.
 - **MCP server on the low-level SDK API** (not FastMCP) because tool schemas, the shared output schema and per-tool scope metadata are generated from the registry. Scope is exposed in `_meta.scope` and via annotations.
@@ -39,6 +43,15 @@ One line each: what was chosen, and why.
 ## Models
 - **LiteLLM as the only provider layer.** Local Ollama is the default for development (no cost, no network); Groq is a config profile for the hosted demo; Anthropic and OpenAI are profiles too. Switching is `--model` or `RATCHET_MODEL`, not a code change.
 - **Fallback parser for tool calls emitted as JSON text**, which small local models do instead of structured calls.
+
+- **Ollama gets an explicit 16k window (`num_ctx`).** Its default on this machine was 4096, which silently truncated prompts. Fixing it removed truncation but did not raise the pass rate.
+- **Transient provider errors are retried with backoff** (2, 8, 30 s); the hosted demo sets retries to 0 because of its 29 s ceiling.
+- **One tool call per turn, also in history.** A second call in one reply is dropped, since an unanswered call makes providers reject the conversation.
+- **No-op edits are errors.** Two other loop fixes (reverting edits that do not improve the tests; raising temperature when stuck) were measured, moved the pass rate within run-to-run noise, and were not kept.
+
+## Real repositories
+- **The project's `.venv`/`venv` is used for tests and approved shell commands only.** Read tools never put it on `PATH`, so a read-only task cannot execute a binary that lives in the repository.
+- **The test command and its timeout are flags** (`--test-cmd`, `--test-timeout`), stored with the task so `resume` reuses them.
 
 ## Testing
 - **A scripted stand-in model** drives the graph deterministically for unit and integration tests, so CI needs no model.

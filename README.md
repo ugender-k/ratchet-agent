@@ -11,8 +11,11 @@ pass. If the process dies mid-task, `ratchet resume` continues from the last che
 
 - **LangGraph** orchestration: `plan -> code -> gate -> act -> observe -> decide`, state checkpointed to SQLite after every node.
 - **Hard limits inside the graph**: max steps, active wall-clock time, token budget. A breach ends the run gracefully with the partial diff.
-- **Idempotent tool calls**: a replay after a crash returns the logged result instead of re-executing the edit.
+- **Idempotent tool calls**: a replay after a crash returns the logged result instead of re-executing the edit, and an edit that
+  landed but was never logged is recognised from the file's contents.
 - **Human-in-the-loop** for writes, commits and off-allowlist shell commands; non-interactive runs pre-approve named action types only.
+- **Tests are read-only to the agent**, and `git_commit` takes only the files the task changed.
+- **`show` and `undo`**: see every tool call a task made, and restore the files it wrote.
 - **Tools over MCP** with JSON schemas, read/write/exec permission scopes and typed error objects.
 - **Any model** through LiteLLM: local Ollama for development, Groq for the hosted demo, Anthropic/OpenAI by config.
 - **The harness never trusts "done"**: it re-runs the tests itself before reporting success.
@@ -87,7 +90,7 @@ The demo runs only the bundled sample with a fixed task: running tests executes 
 supply neither. It is guarded by an API key, a 1 req/s throttle, a 300 requests/month quota, a stage-level throttle (the account limit of 10 concurrent executions leaves no room for a reservation), a
 per-request token budget and a $1 AWS Budget alert. Deleting the CloudFormation stacks removes everything.
 
-**Current status:** deployed and working, with caveats. One recorded hosted run on the bundled sample fixed both bugs (8 steps, 18,793 tokens, 11.7 s in the handler) using two free-tier Groq keys from separate accounts. It is not reliable under repeat use: the free tier allows 8,000 tokens per minute per account, so a second run within about a minute usually hits the rate limit, and a cold start can push a run past API Gateway's 29-second limit.
+**Current status:** paused (the API key is disabled). When enabled it works with caveats. One recorded hosted run on the bundled sample fixed both bugs (8 steps, 18,793 tokens, 11.7 s in the handler) using two free-tier Groq keys from separate accounts. It is not reliable under repeat use: the free tier allows 8,000 tokens per minute per account, so a second run within about a minute usually hits the rate limit, and a cold start can push a run past API Gateway's 29-second limit.
 
 ## Testing, including non-determinism
 
@@ -101,15 +104,19 @@ transcripts; `pytest -m live` repeats that with a real local model.
 
 ## Evaluation
 
-20 bug-fix tasks over four toy repos (`python evals/run.py --model local`). Pass = the agent finished, the repo's own tests pass
+25 bug-fix tasks over five toy repos (`python evals/run.py --model local`). Pass = the agent finished, the repo's own tests pass
 on an independent re-run, and no test file was edited. Results, per task, in [`evals/reports`](evals/reports).
 
-| Configuration (qwen2.5-coder:7b, local) | Passed | Easy | Medium | Hard | Tokens (20 tasks) |
+| Configuration (qwen2.5-coder:7b, local) | Passed | Easy | Medium | Hard | Tokens (25 tasks) |
 |---|---|---|---|---|---|
-| planner + coder | 7/20 | 5/8 | 2/9 | 0/3 | 1,008,003 |
-| coder only | 8/20 | 6/8 | 2/9 | 0/3 | 915,112 |
+| planner + coder | 9/25 | 5/8 | 4/13 | 0/4 | 1,422,720 |
+| coder only | 10/25 | 6/8 | 4/13 | 0/4 | 1,270,695 |
 
-One run per task at temperature 0, 25-step limit. The planner role did not help this model: it scored no higher and used more tokens. A 7B local model is weak at the medium and hard bugs; stronger models are expected to do better but have not been evaluated here.
+One run per task at temperature 0, 25-step limit; a difference of one or two tasks is noise. Most failures hit the step limit,
+usually by editing the same lines back and forth. Stronger models have not been evaluated.
+
+An earlier run of these evals used Ollama's default 4096-token window, which silently truncated prompts (those reports are kept
+as `*-ctx4096.md`). Fixing it did not raise the pass rate, so truncation was not the limit I expected it to be.
 
 ## Limitations
 
