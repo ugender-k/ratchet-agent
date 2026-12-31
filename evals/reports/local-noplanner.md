@@ -6,12 +6,12 @@ Tasks: 25 bug-fix tasks over 5 toy repos; success = agent finished, the repo's o
 
 - **Success: 10/25 (40%)**
 - Turns to success: median 4, mean 4.2
-- Tokens: 1,288,348 total, 51,533 per task
+- Tokens: 1,270,695 total, 50,827 per task
 - Cost: $0.0000 total, $0.0000 per task (local model: litellm has no price, so $0 is not 'free of compute')
-- Wall time: 9.6 min; safety blocks logged: 0
+- Wall time: 9.3 min; safety blocks logged: 0
 - Replies cut off by a length limit: 0; largest prompt: 7,858 tokens
 - Outcomes: step limit 13, ok 10, gave up 2
-- Tool errors seen by the model: EDIT_AMBIGUOUS 35, EDIT_NO_MATCH 22, NOT_READ 2
+- Tool errors seen by the model: EDIT_AMBIGUOUS 35, EDIT_NO_MATCH 22, EDIT_NO_CHANGE 11, NOT_READ 2
 
 | Group | Success |
 |---|---|
@@ -30,7 +30,7 @@ Tasks: 25 bug-fix tasks over 5 toy repos; success = agent finished, the repo's o
 |---|---|---|---|---|---|---|
 | text-slug-strip | easy | FAIL | 25 | 78,752 | $0.0000 | step limit reached (25/25) |
 | text-wordcount-split | easy | PASS | 4 | 4,957 | $0.0000 |  |
-| text-truncate-boundary | medium | FAIL | 25 | 87,597 | $0.0000 | step limit reached (25/25) |
+| text-truncate-boundary | medium | FAIL | 25 | 69,817 | $0.0000 | step limit reached (25/25) |
 | text-palindrome-digits | medium | FAIL | 25 | 86,463 | $0.0000 | step limit reached (25/25) |
 | text-caesar-modulus | medium | PASS | 4 | 4,966 | $0.0000 |  |
 | math-clamp-order | easy | PASS | 4 | 4,714 | $0.0000 |  |
@@ -42,14 +42,14 @@ Tasks: 25 bug-fix tasks over 5 toy repos; success = agent finished, the repo's o
 | shop-coupon-floor | medium | PASS | 4 | 5,622 | $0.0000 |  |
 | shop-coupon-percent | easy | PASS | 4 | 5,781 | $0.0000 |  |
 | shop-tax-multiplier | easy | PASS | 4 | 5,613 | $0.0000 |  |
-| shop-stock-exact | medium | FAIL | 25 | 99,849 | $0.0000 | step limit reached (25/25) |
+| shop-stock-exact | medium | FAIL | 25 | 99,971 | $0.0000 | step limit reached (25/25) |
 | ds-stack-pop-end | easy | PASS | 4 | 5,218 | $0.0000 |  |
-| ds-lru-refresh | hard | FAIL | 25 | 90,438 | $0.0000 | step limit reached (25/25) |
-| ds-lru-evict-oldest | medium | FAIL | 25 | 90,926 | $0.0000 | step limit reached (25/25) |
+| ds-lru-refresh | hard | FAIL | 25 | 90,384 | $0.0000 | step limit reached (25/25) |
+| ds-lru-evict-oldest | medium | FAIL | 25 | 90,918 | $0.0000 | step limit reached (25/25) |
 | ds-merge-touching | medium | FAIL | 25 | 93,192 | $0.0000 | step limit reached (25/25) |
 | ds-chunk-range | medium | FAIL | 4 | 6,635 | $0.0000 | model stopped but the tests still fail |
-| bill-rate-multiplier | medium | FAIL | 18 | 65,173 | $0.0000 | model stopped but the tests still fail |
+| bill-rate-multiplier | medium | FAIL | 18 | 65,228 | $0.0000 | model stopped but the tests still fail |
 | bill-split-remainder | hard | FAIL | 25 | 76,022 | $0.0000 | step limit reached (25/25) |
-| bill-line-total | medium | PASS | 4 | 5,592 | $0.0000 |  |
-| bill-merge-quantity | medium | FAIL | 25 | 93,929 | $0.0000 | step limit reached (25/25) |
+| bill-line-total | medium | PASS | 4 | 5,586 | $0.0000 |  |
+| bill-merge-quantity | medium | FAIL | 25 | 93,947 | $0.0000 | step limit reached (25/25) |
 | bill-largest | medium | PASS | 4 | 5,676 | $0.0000 |  |

@@ -11,7 +11,7 @@ src/ratchet/
   tools/__init__.py Tool registry (name, scope, schema, mutating). Single source for LLM specs, scopes and the MCP server.
   tools/toolbox.py  Tool implementations; every tool returns a typed ToolResult, never raises to the caller.
   safety.py         run_shell policy: classify() -> allow | ask | deny. Pure functions.
-  idempotency.py    SQLite log of successful mutating calls, keyed by sha256(task, tool, args, epoch).
+  idempotency.py    SQLite log of successful mutating calls, keyed by sha256(task, tool, args, epoch), plus intents for crash recovery.
   mcp_server.py / mcp_client.py   MCP server (stdio) and a sync client the graph can use (--via-mcp).
   llm.py, config.py, default.toml LiteLLM wrapper, model profiles (local, groq, anthropic, openai).
   repomap.py        tree-sitter symbol map, token-bounded.
@@ -32,6 +32,8 @@ ratchet resume <task-id> [--approve|--reject] [--max-steps N]
 ```
 
 ## Conventions
+- Model-supplied paths go through `Toolbox.resolve` only; never join them onto the root elsewhere.
+- Test files and pytest config are protected (`TEST_PROTECTED`); read tools must never execute anything from the repo.
 - A tool never raises: return `ToolResult.fail(code, message, retryable)`. Add new error codes to the docstring of the tool that emits them.
 - Anything with an effect on disk, git, or the shell is `mutating=True` in the registry (so it goes through the idempotency log) and, if destructive, needs an approval class in `graph.gate`.
 - `--auto-approve` accepts only the action types in `APPROVAL_CLASSES`; never add an "all".

@@ -109,6 +109,9 @@ class NoLog(IdempotencyLog):  # the "naive" baseline: same graph, replay protect
     def get(self, key):
         return None
 
+    def intent(self, key):
+        return None
+
 
 def trial_replay(log_cls) -> dict:
     """Crash between 'tool ran' and 'checkpoint saved', then resume. Counts real executions of the edit."""
