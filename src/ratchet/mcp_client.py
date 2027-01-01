@@ -11,10 +11,12 @@ from .tools.toolbox import TEST_TIMEOUT, ToolResult
 
 class McpToolClient:
     def __init__(self, repo, scopes: str = "read,write,exec", allow_test_edits: bool = False,
-                 test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT):
+                 test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT,
+                 sandbox_image: str | None = None):
         self._flags = ["--allow-test-edits"] if allow_test_edits else []
         self._flags += ["--test-timeout", str(test_timeout)] + (["--test-cmd", test_cmd] if test_cmd else [])
-        self._call_timeout = test_timeout + 30
+        self._flags += ["--sandbox", "docker", "--sandbox-image", sandbox_image] if sandbox_image else []
+        self._call_timeout = test_timeout + 60  # room to remove a container that timed out
         self._loop = asyncio.new_event_loop()
         self._ready = threading.Event()
         self._error: BaseException | None = None

@@ -42,7 +42,7 @@ def repo_map(root: str | Path, budget_tokens: int = 1000) -> str:
     root = Path(root)
     texts, syms = {}, {}
     for p in sorted(root.rglob("*.py")):
-        if SKIP & set(p.relative_to(root).parts):
+        if SKIP & set(p.relative_to(root).parts) or not p.resolve().is_relative_to(root.resolve()):
             continue
         try:  # a dangling link or a latin-1 file must not stop the run
             texts[p], syms[p] = p.read_text(), symbols(p)

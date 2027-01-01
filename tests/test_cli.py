@@ -7,7 +7,8 @@ from ratchet import cli
 def test_resume_reuses_the_original_runs_settings(repo, home, monkeypatch):
     built = []
 
-    def fake_runtime(repo, model, limits, via_mcp=False, planner=True, allow_test_edits=False, test_cmd=None, test_timeout=120):
+    def fake_runtime(repo, model, limits, via_mcp=False, planner=True, allow_test_edits=False, test_cmd=None, test_timeout=120,
+                     sandbox_image=None):
         built.append((model, limits.max_steps, planner, allow_test_edits, test_cmd))
         llm = ScriptedLLM([READ("shop.py"), FIX_PERCENT, FIX_TAX, ("run_tests", {}), None][2 * (len(built) - 1):])
         return cli.Runtime(llm, repo, limits, planner=planner, allow_test_edits=allow_test_edits)

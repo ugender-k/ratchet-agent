@@ -49,6 +49,13 @@ One line each: what was chosen, and why.
 - **One tool call per turn, also in history.** A second call in one reply is dropped, since an unanswered call makes providers reject the conversation.
 - **No-op edits are errors.** Two other loop fixes (reverting edits that do not improve the tests; raising temperature when stuck) were measured, moved the pass rate within run-to-run noise, and were not kept.
 
+## Sandbox
+- **Opt-in, and only the two tools that execute repository code** (`run_tests`, `run_shell`) go into the container. Read, write and git tools stay on the host, so the agent's approvals, idempotency log and diffs behave the same in both modes.
+- **One fresh container per command** (`--rm`, no network, no capabilities, caller's uid). Slower than a long-lived one, and there is no state to clean up or leak between steps; a timed-out container is removed explicitly, because killing the docker client does not stop it.
+- **`.git` is read-only inside, hooks are off outside.** Host-side git obeys `.git/config` and hooks, so contained code must not be able to write them, and hooks that run files from the work tree must not run. This is also why the repository root has to own a `.git`.
+- **Links are never followed out of the repository**, on the host or into mounts. Code in the container can create a link to any path; following it later would hand the target to the model or to the next container.
+- **Never falls back to the host.** A missing image or a dead daemon is an error, not a reason to run unsandboxed.
+
 ## Real repositories
 - **The project's `.venv`/`venv` is used for tests and approved shell commands only.** Read tools never put it on `PATH`, so a read-only task cannot execute a binary that lives in the repository.
 - **The test command and its timeout are flags** (`--test-cmd`, `--test-timeout`), stored with the task so `resume` reuses them.
@@ -56,7 +63,7 @@ One line each: what was chosen, and why.
 ## Testing
 - **A scripted stand-in model** drives the graph deterministically for unit and integration tests, so CI needs no model.
 - **Non-determinism test:** a randomized stand-in solves the same task in different valid orders; assertions are structural (tests green, only the expected file changed, step count bounded), plus a check that the trajectories really differ. A `live` variant does the same with a real local model.
-- **Eval harness:** 20 bug-injection tasks over four small repos; pass means the repo's own tests pass on an independent re-run and no test file was edited.
+- **Eval harness:** 25 bug-injection tasks over five small repos; pass means the repo's own tests pass on an independent re-run and no test file was edited.
 
 ## Packaging and deployment
 - **Multi-stage, architecture-aware Dockerfile.** The builder detects `uname -m` and fetches the matching ripgrep binary, so one file builds on Apple Silicon and x86_64. Two final targets: `cli` and `lambda`.
