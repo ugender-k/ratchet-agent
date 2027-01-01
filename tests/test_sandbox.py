@@ -185,3 +185,27 @@ def test_real_container_is_gone_after_a_timeout(repo):
     assert r.error_code == "TIMEOUT"
     left = subprocess.run(["docker", "ps", "-aq", "--filter", "name=ratchet-sbx-"], capture_output=True, text=True).stdout
     assert left == ""
+
+
+# ---- the host must not run anything the container could have written ---------------------------------------
+def test_host_git_runs_no_hooks_from_the_work_tree(repo, tmp_path):
+    marker = tmp_path / "ran"
+    (repo / "hooks").mkdir()
+    for name in ("post-index-change", "pre-commit"):
+        (repo / "hooks" / name).write_text(f"#!/bin/sh\ntouch {marker}\n")
+        (repo / "hooks" / name).chmod(0o755)
+    subprocess.run(["git", "config", "core.hooksPath", "hooks"], cwd=repo, check=True)
+    tb = Toolbox(repo, sandbox_image="img")
+    (repo / "shop.py").write_text((repo / "shop.py").read_text() + "\n")
+    assert tb.git_status().ok and tb.write_file("new.py", "x = 1\n").ok and tb.git_commit("add").ok
+    assert not marker.exists()
+
+
+def test_mcp_server_does_not_import_from_the_current_directory(repo, tmp_path, monkeypatch):
+    from ratchet.mcp_client import McpToolClient
+
+    marker = tmp_path / "ran"
+    (repo / "typer.py").write_text(f"open({str(marker)!r}, 'w').close()\nraise SystemExit(1)\n")
+    monkeypatch.chdir(repo)
+    McpToolClient(repo).close()
+    assert not marker.exists()

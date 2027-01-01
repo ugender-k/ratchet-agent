@@ -77,13 +77,16 @@ ratchet run "the tests fail, fix the bug" --sandbox docker
 
 - **In the container:** the repository (read-write), no network, no host environment variables, no Linux capabilities, your
   user id. `.git` and the host `.venv` are mounted read-only.
-- **On the host, as before:** the read and write tools, `git_commit` (with hooks disabled), and the model calls.
+- **On the host, as before:** the read and write tools, `git_commit`, and the model calls. Git hooks are disabled for all of them.
 - **It fails closed:** if Docker or the image is missing, the run stops. `resume` keeps the sandbox.
 - **Your dependencies** must be in the image, because a host virtualenv does not run in Linux. Make your own
   (`FROM ratchet-sandbox`, then `RUN pip install -r requirements.txt`) and pass `--sandbox-image`.
 - **What it does not do:** code in the container can still read everything in the repository, including a `.env` file, and
   whatever it prints goes to the model. It can also change files in the repository, and there is no memory or disk limit.
   `pip install` and `git commit` through `run_shell` do not work there. The repository root must contain `.git`.
+- **Model config:** ratchet reads `./ratchet.toml` from the directory you start it in, and it can set the API address. If
+  that directory is the repository, code in the container can create or change that file, so check it before your next
+  `run` or `resume`.
 
 ## Architecture
 

@@ -28,7 +28,7 @@ class McpToolClient:
     async def _main(self, repo: str, scopes: str) -> None:
         """Whole session lives in ONE task: anyio cancel scopes must be entered and exited by the same task."""
         self._stop = asyncio.Event()
-        params = StdioServerParameters(command=sys.executable, args=["-m", "ratchet", "mcp", "--repo", repo, "--scopes", scopes, *self._flags])
+        params = StdioServerParameters(command=sys.executable, args=["-P", "-m", "ratchet", "mcp", "--repo", repo, "--scopes", scopes, *self._flags])
         try:
             async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
                 await session.initialize()

@@ -173,6 +173,9 @@ class Toolbox:
     def _env(self, project: bool = False) -> dict:
         env = {"PATH": os.environ.get("PATH", ""), "HOME": self._home.name, "LANG": "C.UTF-8",
                "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
+        if self.sandbox_image:  # every host-side git: no hook or fsmonitor may run a file the container could have written
+            env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0="/dev/null",
+                       GIT_CONFIG_KEY_1="core.fsmonitor", GIT_CONFIG_VALUE_1="false")
         if project and self.venv:  # exec tools only: read tools must never run a binary that lives in the repo
             env.update(PATH=f"{self.venv / 'bin'}{os.pathsep}{env['PATH']}", VIRTUAL_ENV=str(self.venv))
         return env
@@ -306,9 +309,7 @@ class Toolbox:
         add = self._run(["git", "add", "--", *paths])
         if not add.ok:
             return add
-        # in sandbox mode no hooks: husky/pre-commit would run files from the repo on the host
-        hooks = ["-c", "core.hooksPath=/dev/null"] if self.sandbox_image else []
-        r = self._run(["git", *hooks, "-c", "user.name=ratchet", "-c", "user.email=ratchet@localhost", "commit", "-m", message, "--", *paths])
+        r = self._run(["git", "-c", "user.name=ratchet", "-c", "user.email=ratchet@localhost", "commit", "-m", message, "--", *paths])
         return r if not r.ok or r.output.startswith("exit=0") else ToolResult.fail("TOOL_FAILED", r.output)
 
     # ---- exec tools -----------------------------------------------------------------------------------------
