@@ -172,7 +172,7 @@ def build_graph(llm: LLM, toolbox: Toolbox, limits: Limits, checkpointer: BaseCh
         sync(state)
         p = state["pending"]
         tdef = TOOL_DEFS[p["name"]]
-        epoch = state.get("mutations", 0)
+        epoch = len(state.get("calls", []))  # unchanged by a crash replay, different for a deliberate repeat
         key = make_key(state["task_id"], p["name"], p["args"], epoch) if tdef.mutating else None
         res = idem.get(key) if key else None
         if res is None:
@@ -197,7 +197,7 @@ def build_graph(llm: LLM, toolbox: Toolbox, limits: Limits, checkpointer: BaseCh
             str(f.relative_to(toolbox.root)) for f in toolbox.written), "elapsed": state["elapsed"] + time.time() - t0,
             "approved": False}
         if res.ok and tdef.mutating:
-            out["mutations"] = epoch + 1
+            out["mutations"] = state.get("mutations", 0) + 1
         if res.ok and p["name"] in ("edit_file", "write_file"):
             path = toolbox.resolve(str(p["args"]["path"]))
             out["left"] = {**state.get("left", {}), str(path.relative_to(toolbox.root)): file_sha(path)}

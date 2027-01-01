@@ -121,7 +121,7 @@ class Runtime:
         cfg = {"configurable": {"thread_id": tid}, "recursion_limit": 1000}
         while True:
             paused = None
-            for ev in self.graph.stream(inp, cfg, stream_mode="updates"):
+            for ev in self.graph.stream(inp, cfg, stream_mode="updates", durability="sync"):  # the default saves in the background, so `act` could run before `gate` is on disk
                 if "__interrupt__" in ev:
                     paused = ev["__interrupt__"][0].value
                 elif on_event:

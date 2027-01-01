@@ -1,4 +1,7 @@
+import time
+
 import pytest
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from conftest import FIX_PERCENT, FIX_TAX, FULL_FIX, READ, ScriptedLLM, forever
 from ratchet.graph import Limits
@@ -202,3 +205,55 @@ def test_replay_recognises_an_edit_that_was_never_logged(repo, home):
     said = [m["content"] for m in out.state["messages"] if m.get("role") == "tool"]
     assert out.ok and out.state["mutations"] == 2 and not any("EDIT_NO_MATCH" in s for s in said)
     assert any("already applied" in s for s in said)
+
+
+def test_gate_checkpoint_is_saved_before_the_edit_runs(repo, home, monkeypatch):
+    """Undo and resume rely on it. A slow save must delay the edit, not race it."""
+    saved, at_edit = [], []
+    put = SqliteSaver.put
+
+    def slow_put(self, config, checkpoint, *a):
+        time.sleep(0.02)
+        out = put(self, config, checkpoint, *a)
+        saved.append(bool(checkpoint["channel_values"].get("originals")))
+        return out
+
+    def factory(tb):
+        def call(name, args, approved=False):
+            if name == "edit_file":
+                at_edit.append(saved[-1:] == [True])
+            return tb.call(name, args, approved)
+        return call
+
+    monkeypatch.setattr(SqliteSaver, "put", slow_put)
+    rt = Runtime(ScriptedLLM([READ("shop.py"), FIX_PERCENT, None, None, None]), repo, Limits(), db_dir=home, call_tool_factory=factory)
+    rt.start("fix", auto_approve=["write"])
+    assert at_edit == [True]
+
+
+def test_repeating_a_failed_call_is_not_mistaken_for_crash_recovery(repo, home):
+    noop = ("edit_file", {"path": "shop.py", "search": "total * rate", "replace": "total * rate"})
+    missing = ("run_shell", {"cmd": "no-such-program"})
+    rt, out = run(repo, home, [READ("shop.py"), noop, noop, missing, missing, None, None, None], auto_approve=["write", "shell"])
+    said = [m["content"] for m in out.state["messages"] if m.get("role") == "tool"][1:]
+    assert all("EDIT_NO_CHANGE" in s for s in said[:2]) and all("TOOL_FAILED" in s for s in said[2:])
+    assert out.state["mutations"] == 0
+
+
+class CrashAfterFailure(IdempotencyLog):
+    """A command ran and failed, then the process died before that was checkpointed."""
+    def put(self, key, tool, result):
+        if tool == "run_shell":
+            raise RuntimeError("killed")
+        super().put(key, tool, result)
+
+
+def test_failed_command_is_not_rerun_by_a_crash_replay(repo, home):
+    cmd = ("run_shell", {"cmd": "no-such-program"})
+    rt = Runtime(ScriptedLLM([cmd]), repo, Limits(), db_dir=home, idem=CrashAfterFailure(home / "idempotency.db"))
+    with pytest.raises(RuntimeError, match="killed"):
+        rt.start("fix", task_id="t-fail", auto_approve=["shell"])
+    rt.close()
+    out = Runtime(ScriptedLLM([cmd, None, None, None]), repo, Limits(), db_dir=home).resume("t-fail")
+    said = [m["content"] for m in out.state["messages"] if m.get("role") == "tool"]
+    assert "INTERRUPTED" in said[0] and "TOOL_FAILED" in said[1]  # the replay only reports; the model may then try again

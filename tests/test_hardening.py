@@ -55,7 +55,8 @@ def test_shell_git_commit_needs_the_commit_class(repo, home):
     assert out.status == "paused" and out.interrupt["action"] == "commit"
 
 
-@pytest.mark.parametrize("path", ["test_shop.py", "conftest.py", "tests/helper.py", "pkg/thing_test.py", "pytest.ini"])
+@pytest.mark.parametrize("path", ["test_shop.py", "conftest.py", "tests/helper.py", "pkg/thing_test.py", "pytest.ini", ".pytest.ini", "pytest.toml",
+                                  "pyproject.toml", "setup.cfg"])
 def test_test_files_are_protected(repo, path):
     assert Toolbox(repo).write_file(path, "x = 1\n").error_code == "TEST_PROTECTED"
     assert Toolbox(repo, allow_test_edits=True).write_file("conftest.py", "").ok

@@ -167,7 +167,8 @@ class Toolbox:
         rel = p.relative_to(self.root)
         name = rel.name.lower()
         return not self.allow_test_edits and (
-            name in ("conftest.py", "pytest.ini", "tox.ini") or (name.startswith("test_") and name.endswith(".py"))
+            name in ("conftest.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "pyproject.toml", "setup.cfg", "tox.ini")
+            or (name.startswith("test_") and name.endswith(".py"))
             or name.endswith("_test.py") or bool({"test", "tests"} & {d.lower() for d in rel.parts[:-1]}))
 
     def _env(self, project: bool = False) -> dict:

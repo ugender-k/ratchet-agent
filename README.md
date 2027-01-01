@@ -44,7 +44,7 @@ ratchet run "the tests fail, fix the bug"
 | `ratchet run "<task>" [--repo PATH] [--model local\|groq\|anthropic\|openai\|<litellm id>]` | Run a task. Each write shows a diff and asks for approval. |
 | `... --auto-approve write,commit` | Pre-approve those action types (`write`, `commit`, `shell`); there is no "all". |
 | `... --read-only` | Grant only the `read` scope (review tasks); no repository code is run. |
-| `... --allow-test-edits` | Let the agent write test files and pytest config (blocked by default). |
+| `... --allow-test-edits` | Let the agent write test files and pytest config, including `pyproject.toml` and `setup.cfg` (blocked by default). |
 | `... --max-steps N --max-seconds S --max-tokens T` | Graph-enforced limits (defaults 25 / 300 / 200000). |
 | `... --sandbox docker [--sandbox-image IMG]` | Run tests and shell commands in a container (see [Sandbox](#sandbox)). |
 | `... --via-mcp` | Route tool calls through the MCP server over stdio. |

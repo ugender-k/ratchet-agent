@@ -1,8 +1,8 @@
 """Idempotency log (SQLite). Before a mutating tool runs, look up its key; a prior success is returned, not re-executed.
 
-key = sha256(task_id | tool | canonical args | epoch). `epoch` is the number of mutations already applied in this task, so
+key = sha256(task_id | tool | canonical args | epoch). `epoch` is the number of tool calls this task has completed, so
 (a) a replay after a crash between "tool ran" and "checkpoint saved" re-uses the cached result (same epoch, same key), while
-(b) a legitimately repeated call after other changes (edit A->B, revert, edit A->B again) has a new epoch and runs again."""
+(b) a call the model repeats (edit A->B, revert, edit A->B again; or a command that failed) has a new epoch and runs again."""
 import hashlib
 import json
 import sqlite3
