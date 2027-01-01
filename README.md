@@ -15,6 +15,7 @@ pass. If the process dies mid-task, `ratchet resume` continues from the last che
   landed but was never logged is recognised from the file's contents.
 - **Human-in-the-loop** for writes, commits and off-allowlist shell commands; non-interactive runs pre-approve named action types only.
 - **Tests are read-only to the agent**, and `git_commit` takes only the files the task changed.
+- **Optional Docker sandbox**: run tests and shell commands in a container with no network and none of your environment.
 - **`show` and `undo`**: see every tool call a task made, and restore the files it wrote.
 - **Tools over MCP** with JSON schemas, read/write/exec permission scopes and typed error objects.
 - **Any model** through LiteLLM: local Ollama for development, Groq for the hosted demo, Anthropic/OpenAI by config.
@@ -45,6 +46,7 @@ ratchet run "the tests fail, fix the bug"
 | `... --read-only` | Grant only the `read` scope (review tasks); no repository code is run. |
 | `... --allow-test-edits` | Let the agent write test files and pytest config (blocked by default). |
 | `... --max-steps N --max-seconds S --max-tokens T` | Graph-enforced limits (defaults 25 / 300 / 200000). |
+| `... --sandbox docker [--sandbox-image IMG]` | Run tests and shell commands in a container (see [Sandbox](#sandbox)). |
 | `... --via-mcp` | Route tool calls through the MCP server over stdio. |
 | `ratchet resume <task-id> [--approve\|--reject]` | Continue after a crash, a pending approval, or a limit stop (raise the limit). |
 | `ratchet tasks` | List recorded tasks. |
@@ -57,6 +59,34 @@ Exit code 0 means the task finished **and** the tests pass. Checkpoints live in 
 `src/ratchet/default.toml` (copy to `./ratchet.toml` to change).
 
 Docker: `docker compose run --rm ratchet run "the tests fail, fix the bug" --repo /repo` (mount a repo with `REPO=/path`; talks to Ollama on the host).
+
+## Sandbox
+
+By default tests run on your machine with your privileges. `--sandbox docker` runs `run_tests` and `run_shell` in a
+throwaway container instead. Build the image once, from a ratchet checkout:
+
+```bash
+docker build --target cli -t ratchet-sandbox .
+```
+
+Then, in the repository you want fixed:
+
+```bash
+ratchet run "the tests fail, fix the bug" --sandbox docker
+```
+
+- **In the container:** the repository (read-write), no network, no host environment variables, no Linux capabilities, your
+  user id. `.git` and the host `.venv` are mounted read-only.
+- **On the host, as before:** the read and write tools, `git_commit`, and the model calls. Git hooks are disabled for all of them.
+- **It fails closed:** if Docker or the image is missing, the run stops. `resume` keeps the sandbox.
+- **Your dependencies** must be in the image, because a host virtualenv does not run in Linux. Make your own
+  (`FROM ratchet-sandbox`, then `RUN pip install -r requirements.txt`) and pass `--sandbox-image`.
+- **What it does not do:** code in the container can still read everything in the repository, including a `.env` file, and
+  whatever it prints goes to the model. It can also change files in the repository, and there is no memory or disk limit.
+  `pip install` and `git commit` through `run_shell` do not work there. The repository root must contain `.git`.
+- **Model config:** ratchet reads `./ratchet.toml` from the directory you start it in, and it can set the API address. If
+  that directory is the repository, code in the container can create or change that file, so check it before your next
+  `run` or `resume`.
 
 ## Architecture
 
@@ -120,8 +150,9 @@ as `*-ctx4096.md`). Fixing it did not raise the pass rate, so truncation was not
 
 ## Limitations
 
-- Tool execution is policy-checked subprocess isolation (allow/ask/deny list, stripped environment, cwd pinned, timeouts), not a
-  container sandbox. `pytest` runs repository code with your privileges. Use it on repositories you trust.
+- Without `--sandbox docker`, tool execution is policy-checked subprocess isolation (allow/ask/deny list, stripped
+  environment, cwd pinned, timeouts), and `pytest` runs repository code with your privileges. Use that mode only on
+  repositories you trust. The sandbox is a container, not a virtual machine, and has the limits listed [above](#sandbox).
 - Python is the only language mapped. Tests run with pytest in the project's `.venv` or `venv` if it has one (otherwise ratchet's
   own Python); `--test-cmd` replaces the command.
 - Small local models are weak at subtle bugs; see the evaluation above. Anthropic/OpenAI profiles exist but have not been run

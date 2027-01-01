@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import safety
+from .. import safety, sandbox
 from ..repomap import SKIP
 from . import TOOL_DEFS
 
@@ -57,8 +57,13 @@ def _clip(s: str) -> str:
 
 class Toolbox:
     def __init__(self, root: str | Path, allow_test_edits: bool = False, test_cmd: str | None = None,
-                 test_timeout: float = TEST_TIMEOUT):
+                 test_timeout: float = TEST_TIMEOUT, sandbox_image: str | None = None):
         self.root = Path(root).resolve()
+        git = self.root / ".git"
+        # without a .git of its own at the root, sandboxed code could create one that host-side git would then obey
+        if sandbox_image and not (git.exists() and git.resolve() == git):
+            raise ValueError(f"the sandbox needs {self.root} to be the root of a git repo")
+        self.sandbox_image = sandbox_image  # None: exec tools run on the host
         self.test_cmd, self.test_timeout = test_cmd, test_timeout
         # the project's own virtualenv, if it has one: that is where its dependencies are
         self.venv = next((self.root / v for v in VENVS if (self.root / v / "bin" / "python").exists()), None)
@@ -142,7 +147,8 @@ class Toolbox:
         mine = [str(p.relative_to(self.root)) for p in sorted(self.written if only is None else only)]
         if mine:
             for rel in self._git("ls-files", "--others", "--exclude-standard", "--", *mine).splitlines():
-                diff += _diff(rel, "", (self.root / rel).read_text(errors="replace"))
+                if not (self.root / rel).is_symlink():  # a link could point outside the repo
+                    diff += _diff(rel, "", self.resolve(rel).read_text(errors="replace"))
         return diff
 
     # ---- helpers --------------------------------------------------------------------------------------------
@@ -167,6 +173,9 @@ class Toolbox:
     def _env(self, project: bool = False) -> dict:
         env = {"PATH": os.environ.get("PATH", ""), "HOME": self._home.name, "LANG": "C.UTF-8",
                "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
+        if self.sandbox_image:  # every host-side git: no hook or fsmonitor may run a file the container could have written
+            env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0="/dev/null",
+                       GIT_CONFIG_KEY_1="core.fsmonitor", GIT_CONFIG_VALUE_1="false")
         if project and self.venv:  # exec tools only: read tools must never run a binary that lives in the repo
             env.update(PATH=f"{self.venv / 'bin'}{os.pathsep}{env['PATH']}", VIRTUAL_ENV=str(self.venv))
         return env
@@ -186,13 +195,21 @@ class Toolbox:
         return ToolResult.fail("NOT_FOUND", f"no such file {path!r}." + (f" Did you mean: {', '.join(near)}?" if near else " Use list_files."))
 
     def _run(self, argv: list[str], timeout: float = SHELL_TIMEOUT, project: bool = False) -> ToolResult:
+        container = None
+        env: dict | None = self._env(project)
+        if project and self.sandbox_image:  # the docker client keeps our environment; the container gets none of it
+            (container, argv), env = sandbox.command(self.root, self.sandbox_image, argv), None
         try:
-            r = subprocess.run(argv, cwd=self.root, env=self._env(project), capture_output=True, text=True,
+            r = subprocess.run(argv, cwd=self.root, env=env, capture_output=True, text=True,
                                errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired:
+            if container:
+                sandbox.remove(container)
             return ToolResult.fail("TIMEOUT", f"timed out after {timeout:g}s", retryable=True)
         except OSError as e:
             return ToolResult.fail("TOOL_FAILED", str(e))
+        if container and r.returncode == 125:  # docker itself failed: not a test result, and never retried on the host
+            return ToolResult.fail("SANDBOX_UNAVAILABLE", r.stderr.strip()[:500])
         return ToolResult(True, _clip(f"exit={r.returncode}\n{r.stdout}{r.stderr}"))
 
     # ---- read tools -----------------------------------------------------------------------------------------
@@ -306,6 +323,8 @@ class Toolbox:
 
     def run_tests(self) -> ToolResult:
         python = str(self.venv / "bin" / "python") if self.venv else sys.executable
+        if self.sandbox_image:
+            python = "python"  # the image's: host interpreters do not run there
         try:
             argv = shlex.split(self.test_cmd) if self.test_cmd else [
                 python, "-m", "pytest", "-x", "-q", "--no-header", "-p", "no:cacheprovider"]
@@ -313,7 +332,8 @@ class Toolbox:
         except (ValueError, IndexError):
             return ToolResult.fail("NO_TEST_RUNNER", f"cannot parse the test command {self.test_cmd!r}")
         if r.ok and "No module named pytest" in r.output:
-            return ToolResult.fail("NO_TEST_RUNNER", f"pytest is not installed for {python}; install it or pass --test-cmd")
+            return ToolResult.fail("NO_TEST_RUNNER", f"pytest is not installed for {python}"
+                                   + (f" in image {self.sandbox_image}" if self.sandbox_image else "") + "; install it or pass --test-cmd")
         if r.ok and not r.output.startswith("exit=0"):
             r.output += self._failing_sources(r.output)
         return r
@@ -330,7 +350,10 @@ class Toolbox:
             mods += [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and not n.level]
             for m in mods:
                 for cand in (f"{m.replace('.', '/')}.py", f"{m.replace('.', '/')}/__init__.py"):
-                    p = self.root / cand
+                    try:
+                        p = self.resolve(cand)  # a link must not lead outside the repo
+                    except ValueError:
+                        continue
                     if p.is_file() and p not in seen and not Path(cand).name.startswith("test_"):
                         seen.add(p)
                         self.read.add(p)

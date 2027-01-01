@@ -71,7 +71,7 @@
 <div class="flow"><div>ratchet CLI<em>LangGraph · SQLite checkpoints</em></div><span>→</span><div>LiteLLM<em>One model interface</em></div><span>→</span><div>Ollama<em>qwen2.5-coder:7b</em></div></div>
 <h3>Hosted demo · deployed, one run recorded</h3>
 <div class="flow"><div>API Gateway<em>Key · throttle · quota</em></div><span>→</span><div>Lambda container<em>Same graph · 3 GB</em></div><span>→</span><div>LiteLLM<em>Two keys, alternating</em></div><span>→</span><div>Groq<em>gpt-oss-120b</em></div></div>
-<p>Switching backends is <code>--model local</code> or <code>--model groq</code>. Tool execution is policy-checked subprocess isolation, not a container sandbox: run it on repositories you trust.</p></section>
+<p>Switching backends is <code>--model local</code> or <code>--model groq</code>. By default tool execution is policy-checked subprocess isolation, so run it on repositories you trust; <code>--sandbox docker</code> moves tests and shell commands into a container with no network.</p></section>
 
 <section id="hosted"><small>07 &nbsp; / &nbsp; HOSTED DEMO</small>
 <h2>It works once, and not reliably</h2>

@@ -8,6 +8,7 @@ from rich.console import Console
 from rich.prompt import Confirm
 from rich.syntax import Syntax
 
+from . import sandbox as docker_sandbox
 from .config import load_model_config
 from .graph import APPROVAL_CLASSES, Limits
 from .llm import LLM
@@ -62,7 +63,8 @@ def _report(rt: Runtime, out) -> None:
 
 def _runtime(repo: Path, model: str | None, limits: Limits, via_mcp: bool = False, planner: bool = True,
              allow_test_edits: bool = False,
-             test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT) -> Runtime:
+             test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT,
+             sandbox_image: str | None = None) -> Runtime:
     env = {**os.environ, **({"RATCHET_MODEL": model} if model else {})}
     llm = LLM(load_model_config(env=env))
     factory = None
@@ -70,9 +72,20 @@ def _runtime(repo: Path, model: str | None, limits: Limits, via_mcp: bool = Fals
         from .mcp_client import McpToolClient
 
         factory = lambda tb: McpToolClient(tb.root, allow_test_edits=tb.allow_test_edits, test_cmd=tb.test_cmd,  # noqa: E731
-                                           test_timeout=tb.test_timeout).call
+                                           test_timeout=tb.test_timeout, sandbox_image=tb.sandbox_image).call
     return Runtime(llm, repo, limits, call_tool_factory=factory, planner=planner, allow_test_edits=allow_test_edits,
-                   test_cmd=test_cmd, test_timeout=test_timeout)
+                   test_cmd=test_cmd, test_timeout=test_timeout, sandbox_image=sandbox_image)
+
+
+def _sandbox(kind: str | None, image: str) -> str | None:
+    """The sandbox image to use, or None. Exits rather than run on the host when a sandbox was asked for and cannot start."""
+    if kind is None:
+        return None
+    problem = f"unknown sandbox {kind!r}; only 'docker' is supported" if kind != "docker" else docker_sandbox.check(image)
+    if problem:
+        console.print(f"error: {problem}", style="red", markup=False, soft_wrap=True)
+        raise typer.Exit(2)
+    return image
 
 
 @app.command()
@@ -87,6 +100,8 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
         allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Let the agent write test files and pytest config"),
         test_cmd: str = typer.Option(None, help="Command that runs the tests (default: pytest, in the repo's .venv if present)"),
         test_timeout: float = typer.Option(TEST_TIMEOUT, help="Seconds one test run may take"),
+        sandbox: str = typer.Option(None, help="'docker': run tests and shell commands in a container with no network"),
+        sandbox_image: str = typer.Option(docker_sandbox.IMAGE, help="Image for --sandbox; needs git and the project's test dependencies"),
         interactive: bool = typer.Option(None, help="Prompt for approvals (default: when stdin is a terminal)"),
         verbose: bool = typer.Option(False, "--verbose", "-v")):
     """Run the agent on a task."""
@@ -94,12 +109,13 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
     if not repo.is_dir():
         console.print(f"[red]error:[/red] {repo} is not a directory")
         raise typer.Exit(2)
+    image = _sandbox(sandbox, sandbox_image)
     try:
         settings: dict[str, Any] = {"model": model or os.environ.get("RATCHET_MODEL"), "max_steps": max_steps, "max_seconds": max_seconds,
                     "max_tokens": max_tokens, "via_mcp": via_mcp, "planner": planner, "allow_test_edits": allow_test_edits,
-                    "test_cmd": test_cmd, "test_timeout": test_timeout}
+                    "test_cmd": test_cmd, "test_timeout": test_timeout, "sandbox_image": image}
         rt = _runtime(repo, settings["model"], Limits(max_steps, max_seconds, max_tokens), via_mcp, planner, allow_test_edits,
-                      test_cmd, test_timeout)
+                      test_cmd, test_timeout, image)
         console.print(f"[bold]model[/bold] {rt.llm.cfg.model}  [bold]repo[/bold] {repo}")
         out = rt.start(task, scopes=["read"] if read_only else ALL_SCOPES,
                        auto_approve=[a for a in auto_approve.split(",") if a], on_event=_echo(verbose),
@@ -132,9 +148,10 @@ def resume(task_id: str = typer.Argument(..., help="Task id (see `ratchet tasks`
     s = saved.get("settings") or {}
     given: dict[str, Any] = {"max_steps": max_steps, "max_seconds": max_seconds, "max_tokens": max_tokens}
     limits = Limits(**{k: v if v is not None else s.get(k, getattr(Limits, k)) for k, v in given.items()})
+    image = _sandbox("docker" if s.get("sandbox_image") else None, s.get("sandbox_image", ""))
     rt = _runtime(Path(repo or saved["repo"]).resolve(), model or s.get("model"), limits, s.get("via_mcp", False),
                   s.get("planner", True), s.get("allow_test_edits", False),
-                  s.get("test_cmd"), s.get("test_timeout", TEST_TIMEOUT))
+                  s.get("test_cmd"), s.get("test_timeout", TEST_TIMEOUT), image)
     try:
         out = rt.resume(tid, decision=approve, on_event=_echo(verbose),
                         approver=_approver if (sys.stdin.isatty() if interactive is None else interactive) else None)
@@ -203,8 +220,10 @@ def mcp(repo: Path = typer.Option(Path("."), help="Repo the tools operate on"),
         scopes: str = typer.Option("read,write,exec", help="Comma list of scopes this server exposes"),
         test_cmd: str = typer.Option(None, help="Command that runs the tests"),
         test_timeout: float = typer.Option(TEST_TIMEOUT, help="Seconds one test run may take"),
-        allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Allow writing test files and pytest config")):
+        allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Allow writing test files and pytest config"),
+        sandbox: str = typer.Option(None, help="'docker': run tests and shell commands in a container"),
+        sandbox_image: str = typer.Option(docker_sandbox.IMAGE, help="Image for --sandbox")):
     """Run the MCP tool server (stdio)."""
     from .mcp_server import serve
 
-    serve(repo.resolve(), set(scopes.split(",")), allow_test_edits, test_cmd, test_timeout)
+    serve(repo.resolve(), set(scopes.split(",")), allow_test_edits, test_cmd, test_timeout, _sandbox(sandbox, sandbox_image))
