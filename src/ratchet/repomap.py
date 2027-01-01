@@ -6,12 +6,13 @@ import tree_sitter_python as tspython
 from tree_sitter import Language, Parser
 
 _parser = Parser(Language(tspython.language()))
-SKIP = {".git", "__pycache__", ".venv", "node_modules", "sessions"}
+SKIP = {".git", "__pycache__", ".venv", "venv", "node_modules", "sessions", "build", "dist", "site-packages", ".tox",
+        ".mypy_cache", ".pytest_cache", ".ruff_cache"}
 
 
 def _sig(node, src: bytes) -> str:
     """First line of a def/class, e.g. `def f(a, b) -> int:` """
-    return src[node.start_byte:node.end_byte].split(b"\n", 1)[0].decode().strip()
+    return src[node.start_byte:node.end_byte].split(b"\n", 1)[0].decode(errors="replace").strip()
 
 
 def symbols(path: Path) -> list[tuple[int, str]]:
@@ -39,9 +40,15 @@ def est_tokens(s: str) -> int:
 def repo_map(root: str | Path, budget_tokens: int = 1000) -> str:
     """Files ranked by how many other files mention their symbols; fill until the token budget is hit."""
     root = Path(root)
-    files = [p for p in sorted(root.rglob("*.py")) if not SKIP & set(p.relative_to(root).parts)]
-    syms = {p: symbols(p) for p in files}
-    texts = {p: p.read_text() for p in files}
+    texts, syms = {}, {}
+    for p in sorted(root.rglob("*.py")):
+        if SKIP & set(p.relative_to(root).parts) or not p.resolve().is_relative_to(root.resolve()):
+            continue
+        try:  # a dangling link or a latin-1 file must not stop the run
+            texts[p], syms[p] = p.read_text(), symbols(p)
+        except (OSError, UnicodeDecodeError):
+            continue
+    files = list(texts)
     names = {p: {re.findall(r"(\w+)\(", s)[0] for _, s in syms[p] if re.findall(r"(\w+)\(", s)}
              | {m for _, s in syms[p] for m in re.findall(r"class (\w+)", s)} for p in files}
 

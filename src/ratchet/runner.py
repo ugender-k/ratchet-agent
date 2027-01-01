@@ -1,5 +1,6 @@
 """Shared run/resume driver: builds the graph, streams it, handles human-in-the-loop interrupts. Used by the CLI, the evals
 and the Lambda handler so all three exercise the same code path."""
+import hashlib
 import os
 import sqlite3
 import time
@@ -11,9 +12,9 @@ from typing import Any, Callable
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
-from .graph import Limits, build_graph, initial_state
+from .graph import Limits, build_graph, file_sha, initial_state
 from .idempotency import IdempotencyLog
-from .tools.toolbox import Toolbox
+from .tools.toolbox import TEST_TIMEOUT, Toolbox
 
 ALL_SCOPES = ["read", "write", "exec"]
 
@@ -36,7 +37,8 @@ class Outcome:
 
     @property
     def ok(self) -> bool:
-        return self.status == "done" and bool(self.state.get("tests_passed"))
+        no_exec = "exec" not in self.state.get("scopes", ["exec"])  # read-only tasks never run the tests
+        return self.status == "done" and (no_exec or bool(self.state.get("tests_passed")))
 
 
 class Runtime:
@@ -44,14 +46,16 @@ class Runtime:
 
     def __init__(self, llm: Any, repo: str | Path, limits: Limits | None = None, db_dir: str | Path | None = None,
                  call_tool_factory: Callable | None = None, idem: IdempotencyLog | None = None,
-                 planner: bool = True):
+                 planner: bool = True, allow_test_edits: bool = False,
+                 test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT,
+                 sandbox_image: str | None = None):
         d = Path(db_dir) if db_dir else home()
         d.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(d / "checkpoints.db"), check_same_thread=False)
         self.saver = SqliteSaver(self.conn)
         self.idem = idem or IdempotencyLog(d / "idempotency.db")
         self.llm = llm
-        self.toolbox = Toolbox(repo)
+        self.toolbox = Toolbox(repo, allow_test_edits, test_cmd, test_timeout, sandbox_image)
         call_tool = call_tool_factory(self.toolbox) if call_tool_factory else None
         self.graph = build_graph(llm, self.toolbox, limits or Limits(), self.saver, self.idem, call_tool, planner=planner)
 
@@ -66,11 +70,29 @@ class Runtime:
         rows = self.conn.execute("SELECT thread_id, MAX(rowid) m FROM checkpoints GROUP BY thread_id ORDER BY m DESC").fetchall()
         return [r[0] for r in rows]
 
+    def undo(self, task_id: str, force: bool = False) -> tuple[list[str], list[str]]:
+        """Put back the files the task wrote. Returns (restored, skipped because changed since). Commits and shell
+        side effects are not undone."""
+        v = self.values(task_id)
+        restored, skipped = [], []
+        for rel, old in v.get("originals", {}).items():
+            path = self.toolbox.resolve(rel)
+            now, left = file_sha(path), v.get("left", {}).get(rel)
+            if left is None or now == (None if old is None else hashlib.sha256(old.encode()).hexdigest()):
+                continue  # never written (rejected or failed), or already back
+            if now != left and not force:
+                skipped.append(rel)
+                continue
+            path.unlink(missing_ok=True) if old is None else path.write_bytes(old.encode())
+            restored.append(rel)
+        return restored, skipped
+
     # ---- driving -------------------------------------------------------------------------------------------
     def start(self, goal: str, task_id: str | None = None, scopes: list[str] | None = None, auto_approve: list[str] | None = None,
-              on_event: Callable | None = None, approver: Callable[[dict], bool] | None = None) -> Outcome:
+              on_event: Callable | None = None, approver: Callable[[dict], bool] | None = None,
+              settings: dict | None = None) -> Outcome:
         tid = task_id or new_task_id()
-        st = initial_state(tid, goal, str(self.toolbox.root), scopes or ALL_SCOPES, auto_approve or [])
+        st = initial_state(tid, goal, str(self.toolbox.root), scopes or ALL_SCOPES, auto_approve or [], settings)
         return self._drive(tid, st, on_event, approver)
 
     def resume(self, task_id: str, decision: bool | None = None, on_event: Callable | None = None,
@@ -99,7 +121,7 @@ class Runtime:
         cfg = {"configurable": {"thread_id": tid}, "recursion_limit": 1000}
         while True:
             paused = None
-            for ev in self.graph.stream(inp, cfg, stream_mode="updates"):
+            for ev in self.graph.stream(inp, cfg, stream_mode="updates", durability="sync"):  # the default saves in the background, so `act` could run before `gate` is on disk
                 if "__interrupt__" in ev:
                     paused = ev["__interrupt__"][0].value
                 elif on_event:

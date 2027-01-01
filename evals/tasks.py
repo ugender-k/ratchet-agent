@@ -24,5 +24,11 @@ _T = [
     ("ds-lru-evict-oldest", "structs", "ds.py", "popitem(last=False)", "popitem()", "medium"),
     ("ds-merge-touching", "structs", "ds.py", "if out and s <= out[-1][1]:", "if out and s < out[-1][1]:", "medium"),
     ("ds-chunk-range", "structs", "ds.py", "range(0, len(xs), n)", "range(0, len(xs) - 1, n)", "medium"),
+    # cross-module: the tests import cart/report, the bug is often one import further away
+    ("bill-rate-multiplier", "billing", "money.py", "amount * (1 + rate)", "amount * rate", "medium"),
+    ("bill-split-remainder", "billing", "money.py", "if i < rem else", "if i <= rem else", "hard"),
+    ("bill-line-total", "billing", "cart.py", "price * qty for", "price + qty for", "medium"),
+    ("bill-merge-quantity", "billing", "cart.py", "(price, qty + old)", "(price, qty)", "medium"),
+    ("bill-largest", "billing", "report.py", "max(totals, default=0.0)", "min(totals, default=0.0)", "medium"),
 ]
 TASKS = [dict(zip(("id", "repo", "file", "clean", "bug", "difficulty"), t, strict=True)) for t in _T]

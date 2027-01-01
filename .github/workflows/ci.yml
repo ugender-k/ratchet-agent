@@ -36,6 +36,10 @@ jobs:
         with: { context: ., target: cli, push: false, load: true, tags: "ratchet:ci", cache-from: "type=gha", cache-to: "type=gha,mode=max" }
       - name: Smoke-test CLI image
         run: docker run --rm ratchet:ci --help
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - name: Sandbox tests against a real container
+        run: pip install -e '.[dev]' && RATCHET_SANDBOX_IMAGE=ratchet:ci pytest tests/test_sandbox.py -q
       - name: Build Lambda image
         uses: docker/build-push-action@v6
         with: { context: ., target: lambda, push: false, provenance: false, cache-from: "type=gha" }

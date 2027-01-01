@@ -6,11 +6,17 @@ import threading
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from .tools.toolbox import ToolResult
+from .tools.toolbox import TEST_TIMEOUT, ToolResult
 
 
 class McpToolClient:
-    def __init__(self, repo, scopes: str = "read,write,exec"):
+    def __init__(self, repo, scopes: str = "read,write,exec", allow_test_edits: bool = False,
+                 test_cmd: str | None = None, test_timeout: float = TEST_TIMEOUT,
+                 sandbox_image: str | None = None):
+        self._flags = ["--allow-test-edits"] if allow_test_edits else []
+        self._flags += ["--test-timeout", str(test_timeout)] + (["--test-cmd", test_cmd] if test_cmd else [])
+        self._flags += ["--sandbox", "docker", "--sandbox-image", sandbox_image] if sandbox_image else []
+        self._call_timeout = test_timeout + 60  # room to remove a container that timed out
         self._loop = asyncio.new_event_loop()
         self._ready = threading.Event()
         self._error: BaseException | None = None
@@ -22,7 +28,7 @@ class McpToolClient:
     async def _main(self, repo: str, scopes: str) -> None:
         """Whole session lives in ONE task: anyio cancel scopes must be entered and exited by the same task."""
         self._stop = asyncio.Event()
-        params = StdioServerParameters(command=sys.executable, args=["-m", "ratchet", "mcp", "--repo", repo, "--scopes", scopes])
+        params = StdioServerParameters(command=sys.executable, args=["-P", "-m", "ratchet", "mcp", "--repo", repo, "--scopes", scopes, *self._flags])
         try:
             async with stdio_client(params) as (r, w), ClientSession(r, w) as session:
                 await session.initialize()
@@ -36,7 +42,7 @@ class McpToolClient:
 
     def call(self, name: str, args: dict, approved: bool = False) -> ToolResult:
         payload = {**args, **({"approved": True} if approved and name == "run_shell" else {})}
-        res = asyncio.run_coroutine_threadsafe(self.session.call_tool(name, payload), self._loop).result(timeout=120)
+        res = asyncio.run_coroutine_threadsafe(self.session.call_tool(name, payload), self._loop).result(timeout=self._call_timeout)
         if res.structuredContent is not None:
             return ToolResult.from_dict(res.structuredContent)
         return ToolResult.fail("TOOL_FAILED", "".join(getattr(c, "text", "") for c in res.content)[:300])

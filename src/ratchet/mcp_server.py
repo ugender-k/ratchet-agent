@@ -7,11 +7,12 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from .tools import OUTPUT_SCHEMA, TOOL_DEFS
-from .tools.toolbox import Toolbox, ToolResult
+from .tools.toolbox import TEST_TIMEOUT, Toolbox, ToolResult
 
 
-def make_server(repo, scopes: set[str]) -> Server:
-    tb = Toolbox(repo)
+def make_server(repo, scopes: set[str], allow_test_edits: bool = False, test_cmd: str | None = None,
+                test_timeout: float = TEST_TIMEOUT, sandbox_image: str | None = None) -> Server:
+    tb = Toolbox(repo, allow_test_edits, test_cmd, test_timeout, sandbox_image)
     server = Server("ratchet-tools")
 
     def tool_schema(t) -> dict:
@@ -41,8 +42,9 @@ def make_server(repo, scopes: set[str]) -> Server:
     return server
 
 
-def serve(repo, scopes: set[str]) -> None:
-    server = make_server(repo, scopes)
+def serve(repo, scopes: set[str], allow_test_edits: bool = False, test_cmd: str | None = None,
+          test_timeout: float = TEST_TIMEOUT, sandbox_image: str | None = None) -> None:
+    server = make_server(repo, scopes, allow_test_edits, test_cmd, test_timeout, sandbox_image)
 
     async def main() -> None:
         async with stdio_server() as (r, w):

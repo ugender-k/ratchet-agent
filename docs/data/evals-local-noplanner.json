@@ -8,10 +8,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 73677,
+   "tokens": 78752,
    "cost": 0.0,
-   "seconds": 43.6,
-   "blocks": 0
+   "seconds": 25.7,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5209,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 9
+   }
   },
   {
    "id": "text-wordcount-split",
@@ -22,8 +28,12 @@
    "turns": 4,
    "tokens": 4957,
    "cost": 0.0,
-   "seconds": 7.7,
-   "blocks": 0
+   "seconds": 6.1,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1395,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "text-truncate-boundary",
@@ -32,10 +42,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 77648,
+   "tokens": 69817,
    "cost": 0.0,
-   "seconds": 37.8,
-   "blocks": 0
+   "seconds": 36.8,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 4190,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_CHANGE": 11
+   }
   },
   {
    "id": "text-palindrome-digits",
@@ -44,10 +60,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 77335,
+   "tokens": 86463,
    "cost": 0.0,
-   "seconds": 35.8,
-   "blocks": 0
+   "seconds": 29.3,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5638,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "text-caesar-modulus",
@@ -58,8 +78,12 @@
    "turns": 4,
    "tokens": 4966,
    "cost": 0.0,
-   "seconds": 8.2,
-   "blocks": 0
+   "seconds": 6.4,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1398,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "math-clamp-order",
@@ -70,8 +94,12 @@
    "turns": 4,
    "tokens": 4714,
    "cost": 0.0,
-   "seconds": 6.8,
-   "blocks": 0
+   "seconds": 6.4,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1325,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "math-median-unsorted",
@@ -80,10 +108,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 80909,
+   "tokens": 98184,
    "cost": 0.0,
-   "seconds": 60.5,
-   "blocks": 0
+   "seconds": 50.4,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6662,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "math-factorial-range",
@@ -94,8 +126,12 @@
    "turns": 6,
    "tokens": 8627,
    "cost": 0.0,
-   "seconds": 9.6,
-   "blocks": 0
+   "seconds": 8.7,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1781,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "math-isprime-boundary",
@@ -106,8 +142,14 @@
    "turns": 25,
    "tokens": 62888,
    "cost": 0.0,
-   "seconds": 15.8,
-   "blocks": 0
+   "seconds": 25.3,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 3721,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 12
+   }
   },
   {
    "id": "math-fib-iterations",
@@ -116,10 +158,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 78445,
+   "tokens": 90399,
    "cost": 0.0,
-   "seconds": 36.4,
-   "blocks": 0
+   "seconds": 32.4,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6022,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 11
+   }
   },
   {
    "id": "shop-bulk-inclusive",
@@ -128,10 +176,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 83405,
+   "tokens": 111135,
    "cost": 0.0,
-   "seconds": 55.9,
-   "blocks": 0
+   "seconds": 35.3,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 7858,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 12
+   }
   },
   {
    "id": "shop-coupon-floor",
@@ -142,8 +196,12 @@
    "turns": 4,
    "tokens": 5622,
    "cost": 0.0,
-   "seconds": 6.9,
-   "blocks": 0
+   "seconds": 6.5,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1598,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "shop-coupon-percent",
@@ -154,8 +212,12 @@
    "turns": 4,
    "tokens": 5781,
    "cost": 0.0,
-   "seconds": 7.2,
-   "blocks": 0
+   "seconds": 7.4,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1651,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "shop-tax-multiplier",
@@ -166,8 +228,12 @@
    "turns": 4,
    "tokens": 5613,
    "cost": 0.0,
-   "seconds": 6.8,
-   "blocks": 0
+   "seconds": 6.4,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1595,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "shop-stock-exact",
@@ -176,10 +242,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 83512,
+   "tokens": 99971,
    "cost": 0.0,
-   "seconds": 61.5,
-   "blocks": 0
+   "seconds": 43.7,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5558,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "ds-stack-pop-end",
@@ -190,8 +260,12 @@
    "turns": 4,
    "tokens": 5218,
    "cost": 0.0,
-   "seconds": 5.3,
-   "blocks": 0
+   "seconds": 6.9,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1477,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "ds-lru-refresh",
@@ -200,10 +274,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 81941,
+   "tokens": 90384,
    "cost": 0.0,
-   "seconds": 46.6,
-   "blocks": 0
+   "seconds": 31.0,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 4911,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "ds-lru-evict-oldest",
@@ -212,10 +290,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 82919,
+   "tokens": 90918,
    "cost": 0.0,
-   "seconds": 40.3,
-   "blocks": 0
+   "seconds": 30.3,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 4938,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "ds-merge-touching",
@@ -224,10 +306,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 80300,
+   "tokens": 93192,
    "cost": 0.0,
-   "seconds": 48.3,
-   "blocks": 0
+   "seconds": 25.1,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6172,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 2
+   }
   },
   {
    "id": "ds-chunk-range",
@@ -238,8 +326,99 @@
    "turns": 4,
    "tokens": 6635,
    "cost": 0.0,
-   "seconds": 9.1,
-   "blocks": 0
+   "seconds": 9.7,
+   "blocks": 0,
+   "kind": "gave up",
+   "peak_prompt": 2320,
+   "cut_off": 0,
+   "errors": {}
+  },
+  {
+   "id": "bill-rate-multiplier",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": false,
+   "reason": "model stopped but the tests still fail",
+   "turns": 18,
+   "tokens": 65228,
+   "cost": 0.0,
+   "seconds": 48.0,
+   "blocks": 0,
+   "kind": "gave up",
+   "peak_prompt": 5990,
+   "cut_off": 0,
+   "errors": {
+    "NOT_READ": 1,
+    "EDIT_NO_MATCH": 2
+   }
+  },
+  {
+   "id": "bill-split-remainder",
+   "repo": "billing",
+   "difficulty": "hard",
+   "success": false,
+   "reason": "step limit reached (25/25)",
+   "turns": 25,
+   "tokens": 76022,
+   "cost": 0.0,
+   "seconds": 24.5,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 4767,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 9
+   }
+  },
+  {
+   "id": "bill-line-total",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": true,
+   "reason": "ok",
+   "turns": 4,
+   "tokens": 5586,
+   "cost": 0.0,
+   "seconds": 8.2,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1575,
+   "cut_off": 0,
+   "errors": {}
+  },
+  {
+   "id": "bill-merge-quantity",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": false,
+   "reason": "step limit reached (25/25)",
+   "turns": 25,
+   "tokens": 93947,
+   "cost": 0.0,
+   "seconds": 43.6,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6272,
+   "cut_off": 0,
+   "errors": {
+    "NOT_READ": 1
+   }
+  },
+  {
+   "id": "bill-largest",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": true,
+   "reason": "ok",
+   "turns": 4,
+   "tokens": 5676,
+   "cost": 0.0,
+   "seconds": 6.4,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1605,
+   "cut_off": 0,
+   "errors": {}
   }
  ]
 }

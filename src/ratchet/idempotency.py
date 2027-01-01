@@ -1,8 +1,8 @@
 """Idempotency log (SQLite). Before a mutating tool runs, look up its key; a prior success is returned, not re-executed.
 
-key = sha256(task_id | tool | canonical args | epoch). `epoch` is the number of mutations already applied in this task, so
+key = sha256(task_id | tool | canonical args | epoch). `epoch` is the number of tool calls this task has completed, so
 (a) a replay after a crash between "tool ran" and "checkpoint saved" re-uses the cached result (same epoch, same key), while
-(b) a legitimately repeated call after other changes (edit A->B, revert, edit A->B again) has a new epoch and runs again."""
+(b) a call the model repeats (edit A->B, revert, edit A->B again; or a command that failed) has a new epoch and runs again."""
 import hashlib
 import json
 import sqlite3
@@ -24,7 +24,19 @@ class IdempotencyLog:
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._lock = threading.Lock()
         self._db.execute("CREATE TABLE IF NOT EXISTS calls (key TEXT PRIMARY KEY, tool TEXT, result TEXT, ts REAL DEFAULT (strftime('%s','now')))")
+        self._db.execute("CREATE TABLE IF NOT EXISTS intents (key TEXT PRIMARY KEY, expect TEXT)")
         self._db.commit()
+
+    def intent(self, key: str) -> str | None:
+        """What an earlier, unfinished attempt at this call said it was about to do."""
+        with self._lock:
+            row = self._db.execute("SELECT expect FROM intents WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def begin(self, key: str, expect: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO intents (key, expect) VALUES (?,?)", (key, expect))
+            self._db.commit()
 
     def get(self, key: str) -> ToolResult | None:
         with self._lock:

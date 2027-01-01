@@ -8,10 +8,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 79904,
+   "tokens": 93037,
    "cost": 0.0,
-   "seconds": 61.5,
-   "blocks": 0
+   "seconds": 39.6,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6190,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 8
+   }
   },
   {
    "id": "text-wordcount-split",
@@ -22,8 +28,12 @@
    "turns": 4,
    "tokens": 5376,
    "cost": 0.0,
-   "seconds": 8.6,
-   "blocks": 0
+   "seconds": 7.3,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1440,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "text-truncate-boundary",
@@ -32,10 +42,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 78562,
+   "tokens": 71181,
    "cost": 0.0,
-   "seconds": 40.2,
-   "blocks": 0
+   "seconds": 29.7,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 4235,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_CHANGE": 11
+   }
   },
   {
    "id": "text-palindrome-digits",
@@ -44,10 +60,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 78111,
+   "tokens": 87827,
    "cost": 0.0,
-   "seconds": 36.8,
-   "blocks": 0
+   "seconds": 24.8,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5683,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "text-caesar-modulus",
@@ -58,8 +78,12 @@
    "turns": 4,
    "tokens": 5385,
    "cost": 0.0,
-   "seconds": 8.6,
-   "blocks": 0
+   "seconds": 7.7,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1443,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "math-clamp-order",
@@ -70,8 +94,12 @@
    "turns": 4,
    "tokens": 5129,
    "cost": 0.0,
-   "seconds": 8.1,
-   "blocks": 0
+   "seconds": 6.9,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1375,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "math-median-unsorted",
@@ -80,10 +108,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 81182,
+   "tokens": 100786,
    "cost": 0.0,
-   "seconds": 64.1,
-   "blocks": 0
+   "seconds": 37.3,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6645,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 3
+   }
   },
   {
    "id": "math-factorial-range",
@@ -92,10 +126,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 76516,
+   "tokens": 66918,
    "cost": 0.0,
-   "seconds": 53.1,
-   "blocks": 0
+   "seconds": 27.0,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 3959,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_CHANGE": 11
+   }
   },
   {
    "id": "math-isprime-boundary",
@@ -106,8 +146,14 @@
    "turns": 25,
    "tokens": 64350,
    "cost": 0.0,
-   "seconds": 18.1,
-   "blocks": 0
+   "seconds": 22.1,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 3771,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 12
+   }
   },
   {
    "id": "math-fib-iterations",
@@ -116,10 +162,17 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 79952,
+   "tokens": 91741,
    "cost": 0.0,
-   "seconds": 42.8,
-   "blocks": 0
+   "seconds": 30.8,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5945,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 1,
+    "EDIT_NO_MATCH": 1
+   }
   },
   {
    "id": "shop-bulk-inclusive",
@@ -128,10 +181,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 84493,
+   "tokens": 113621,
    "cost": 0.0,
-   "seconds": 62.9,
-   "blocks": 0
+   "seconds": 36.9,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 7944,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 12
+   }
   },
   {
    "id": "shop-coupon-floor",
@@ -142,8 +201,12 @@
    "turns": 4,
    "tokens": 6302,
    "cost": 0.0,
-   "seconds": 8.8,
-   "blocks": 0
+   "seconds": 10.7,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1684,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "shop-coupon-percent",
@@ -154,8 +217,12 @@
    "turns": 4,
    "tokens": 6461,
    "cost": 0.0,
-   "seconds": 8.5,
-   "blocks": 0
+   "seconds": 8.7,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1737,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "shop-tax-multiplier",
@@ -166,8 +233,12 @@
    "turns": 4,
    "tokens": 6293,
    "cost": 0.0,
-   "seconds": 8.2,
-   "blocks": 0
+   "seconds": 9.5,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1681,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "shop-stock-exact",
@@ -176,10 +247,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 84740,
+   "tokens": 97805,
    "cost": 0.0,
-   "seconds": 43.4,
-   "blocks": 0
+   "seconds": 41.7,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5670,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 17
+   }
   },
   {
    "id": "ds-stack-pop-end",
@@ -190,8 +267,12 @@
    "turns": 4,
    "tokens": 5785,
    "cost": 0.0,
-   "seconds": 8.0,
-   "blocks": 0
+   "seconds": 8.9,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1548,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "ds-lru-refresh",
@@ -200,10 +281,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 83338,
+   "tokens": 95288,
    "cost": 0.0,
-   "seconds": 36.5,
-   "blocks": 0
+   "seconds": 32.5,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5328,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_AMBIGUOUS": 8
+   }
   },
   {
    "id": "ds-lru-evict-oldest",
@@ -212,10 +299,14 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 83881,
+   "tokens": 93057,
    "cost": 0.0,
-   "seconds": 42.6,
-   "blocks": 0
+   "seconds": 31.8,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5013,
+   "cut_off": 0,
+   "errors": {}
   },
   {
    "id": "ds-merge-touching",
@@ -224,10 +315,16 @@
    "success": false,
    "reason": "step limit reached (25/25)",
    "turns": 25,
-   "tokens": 84966,
+   "tokens": 109648,
    "cost": 0.0,
-   "seconds": 65.9,
-   "blocks": 0
+   "seconds": 38.1,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 7225,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 7
+   }
   },
   {
    "id": "ds-chunk-range",
@@ -238,8 +335,98 @@
    "turns": 4,
    "tokens": 7277,
    "cost": 0.0,
-   "seconds": 12.6,
-   "blocks": 0
+   "seconds": 15.3,
+   "blocks": 0,
+   "kind": "gave up",
+   "peak_prompt": 2417,
+   "cut_off": 0,
+   "errors": {}
+  },
+  {
+   "id": "bill-rate-multiplier",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": false,
+   "reason": "step limit reached (25/25)",
+   "turns": 25,
+   "tokens": 104225,
+   "cost": 0.0,
+   "seconds": 49.9,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 6097,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 10
+   }
+  },
+  {
+   "id": "bill-split-remainder",
+   "repo": "billing",
+   "difficulty": "hard",
+   "success": false,
+   "reason": "step limit reached (25/25)",
+   "turns": 25,
+   "tokens": 78723,
+   "cost": 0.0,
+   "seconds": 25.8,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 4860,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 9
+   }
+  },
+  {
+   "id": "bill-line-total",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": true,
+   "reason": "ok",
+   "turns": 4,
+   "tokens": 6340,
+   "cost": 0.0,
+   "seconds": 11.1,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1670,
+   "cut_off": 0,
+   "errors": {}
+  },
+  {
+   "id": "bill-merge-quantity",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": false,
+   "reason": "step limit reached (25/25)",
+   "turns": 25,
+   "tokens": 93741,
+   "cost": 0.0,
+   "seconds": 37.0,
+   "blocks": 0,
+   "kind": "step limit",
+   "peak_prompt": 5814,
+   "cut_off": 0,
+   "errors": {
+    "EDIT_NO_MATCH": 6
+   }
+  },
+  {
+   "id": "bill-largest",
+   "repo": "billing",
+   "difficulty": "medium",
+   "success": true,
+   "reason": "ok",
+   "turns": 4,
+   "tokens": 6424,
+   "cost": 0.0,
+   "seconds": 10.7,
+   "blocks": 0,
+   "kind": "ok",
+   "peak_prompt": 1698,
+   "cut_off": 0,
+   "errors": {}
   }
  ]
 }

@@ -62,6 +62,7 @@ def main() -> None:
     kr = [t for t in m["kill_resume"] if "skipped" not in t]
     ev = {k: json.loads((DOCS / "data" / f"evals-{k}.json").read_text())["rows"] for k in ("local", "local-noplanner")}
     host = json.loads((DOCS / "data" / "hosted.json").read_text())
+    old = json.loads((DOCS / "data" / "evals-local-ctx4096.json").read_text())["rows"]
     c1, c2 = cast_facts("approve"), cast_facts("resume")
 
     # ---- kill and resume
@@ -114,6 +115,21 @@ def main() -> None:
                for x, y in zip(ev["local"], ev["local-noplanner"], strict=True)])
 
     # ---- hosted
+    # ---- eval sentences, all derived from the rows
+    total = len(ev["local"])
+    repos = sorted({r["repo"] for r in ev["local"]})
+    hard = [sum(r["success"] for r in sub(ev[k], "hard")) for k in ("local", "local-noplanner")]
+    n_hard = len(sub(ev["local"], "hard"))
+    same = {r["id"] for r in old}
+    old_passed = sum(r["success"] for r in old)
+    new_passed = sum(r["success"] for r in ev["local"] if r["id"] in same)
+    gap = int(p["v"][0] - c["v"][0])
+    verdict = ("the extra planning step made no clear difference" if abs(gap) <= 1 else
+               "the planner helped" if gap > 0 else "the planner did not help")
+    stuck = sum(r.get("kind") == "step limit" for r in ev["local"])
+    failed = total - int(p["v"][0])
+    change = f"still passed {new_passed}" if new_passed == old_passed else f"went from {old_passed} to {new_passed} passes"
+
     hosted_tbl = table(["Attempt", "Function state", "Result", "HTTP", "Seconds"],
                        [[x["n"], x["state"], x["result"], x["http"], x["seconds"]] for x in host["attempts"]], "text")
 
@@ -157,7 +173,7 @@ def main() -> None:
 <h2>When the edit ran but the checkpoint did not</h2>
 <p>A process can die after a tool changed a file and before the graph saved the step. On resume the model repeats the call. Without protection the edit runs again, fails because its text is already gone, and the model is told a successful edit failed.</p>
 {replay}
-<p>The task needs two edits, so three executions means one edit ran twice. With the idempotency log the repeat returned the logged result and nothing ran again. This table measures the mechanism with a scripted stand-in model, not the 7B model. The crash is injected after the tool result is logged and before the checkpoint. The left column is the same graph with the log lookup disabled.</p>
+<p>The task needs two edits, so three executions means one edit ran twice. With the idempotency log the repeat returned the logged result and nothing ran again. This table measures the mechanism with a scripted stand-in model, not the 7B model. The crash is injected after the tool result is logged and before the checkpoint. The left column is the same graph with the log lookup disabled. A second window, a kill after the edit but before the log write, is closed by recording the intended file contents first; a test covers it and this table does not.</p>
 </section>
 
 <section id="limits">
@@ -172,12 +188,13 @@ def main() -> None:
 <section id="evals">
 <small>04 &nbsp; / &nbsp; EVALS</small>
 <h2>Does a separate planner pay for itself?</h2>
-<p>Twenty bug-fix tasks over four small repos, each with one injected bug. A task passes only if the agent finishes, the repo’s own tests pass on an independent re-run and no test file was edited. Choose a difficulty to compare the two configurations.</p>
+<p>{total} bug-fix tasks over {len(repos)} small repos, each with one injected bug. A task passes only if the agent finishes, the repo’s own tests pass on an independent re-run and no test file was edited. Choose a difficulty to compare the two configurations.</p>
 {controls([g["name"] for g in egroups], "Difficulty")}
 <div class="chartbox" data-chart="evals"><div class="chart" aria-live="polite"></div></div>
-<p>Planner and coder passed {int(p["v"][0])} of {len(ev["local"])}. Coder alone passed {int(c["v"][0])} of {len(ev["local"])} and used {100 * (1 - c["v"][1] / p["v"][1]):.0f}% fewer tokens per task. Neither configuration solved a hard task.</p>
-<aside><b>What this does and does not say</b><br>For this 7B model on these tasks, the extra planning step did not help. It says nothing about stronger models, which I did not evaluate. A 7B local model fails most medium and hard bugs.</aside>
-<details><summary>Method and limitations</summary><p>One run per task at temperature 0 with a 25-step limit, qwen2.5-coder:7b through Ollama. Four repos (shop, mathlib, textutils, structs) with five bugs each, injected by an exact-once text swap so every task is a one-line diff. With one run per task, a difference of one task is within noise.</p></details>
+<p>Planner and coder passed {int(p["v"][0])} of {total}; the coder alone passed {int(c["v"][0])}. On hard tasks they passed {hard[0]} and {hard[1]} of {n_hard}. Of the {failed} failures with the planner, {stuck} ran out of steps, usually by editing the same lines back and forth.</p>
+<aside><b>What this does and does not say</b><br>For this 7B model on these tasks, {verdict}. It says nothing about stronger models, which I did not evaluate.</aside>
+<p><b>A guess that was wrong.</b> The first version of this page was measured while Ollama was silently truncating prompts at 4,096 tokens. I expected that to explain many failures. With a 16,000-token window, on the same {len(old)} tasks the planner configuration {change}: the limit is elsewhere.</p>
+<details><summary>Method and limitations</summary><p>One run per task at temperature 0 with a 25-step limit, qwen2.5-coder:7b through Ollama. Repos: {", ".join(repos)}. Each bug is an exact-once text swap. Some tasks in the billing repo require following an import from the file under test to the file with the bug. With one run per task, a difference of one or two tasks is within noise.</p></details>
 <a href="evals.csv" download>Download per-task results ↓</a>
 </section>
 
@@ -196,10 +213,10 @@ def main() -> None:
 <div class="flow"><div>ratchet CLI<em>LangGraph · SQLite checkpoints</em></div><span>→</span><div>LiteLLM<em>One model interface</em></div><span>→</span><div>Ollama<em>qwen2.5-coder:7b</em></div></div>
 <h3>Hosted demo · deployed, one run recorded</h3>
 <div class="flow"><div>API Gateway<em>Key · throttle · quota</em></div><span>→</span><div>Lambda container<em>Same graph · 3 GB</em></div><span>→</span><div>LiteLLM<em>Two keys, alternating</em></div><span>→</span><div>Groq<em>gpt-oss-120b</em></div></div>
-<p>Switching backends is <code>--model local</code> or <code>--model groq</code>. Tool execution is policy-checked subprocess isolation, not a container sandbox: run it on repositories you trust.</p></section>
+<p>Switching backends is <code>--model local</code> or <code>--model groq</code>. By default tool execution is policy-checked subprocess isolation, so run it on repositories you trust; <code>--sandbox docker</code> moves tests and shell commands into a container with no network.</p></section>
 
 <section id="hosted"><small>07 &nbsp; / &nbsp; HOSTED DEMO</small>
-<h2>It works once, and not reliably</h2>
+<h2>It works once, and not reliably</h2>\n<p><b>Currently paused.</b> The API key is disabled. The demo now runs only its bundled sample with a fixed task: an audit showed that caller-supplied code could read the provider keys.</p>
 <p>The stack is deployed to AWS: a Lambda container image behind an API Gateway REST API, created by CloudFormation, with the image updated by GitHub Actions through an OIDC role. A request without the API key gets a 403. These are the three manual attempts I made after the second Groq key was added; the deploy workflow’s own smoke test also calls the endpoint and counts a rate limit as a pass.</p>
 {hosted_tbl}
 <p>The successful run fixed both bugs in {host["steps"]} steps and {host["tokens"]:,} tokens, {host["seconds"]} seconds inside the handler, on <code>{e(host["model"])}</code>, with calls alternating between two free-tier Groq accounts.</p>
