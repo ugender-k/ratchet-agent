@@ -11,12 +11,14 @@ gate   permission scope check, shell policy, human-in-the-loop interrupt() for d
 act    executes through the idempotency log (mutating tools), retries retryable errors once.
 verify the harness re-runs the tests itself; the model's "done" is never trusted.
 State is checkpointed after every node (SQLite), so a killed process resumes from the last node."""
+import hashlib
 import json
 import operator
 import re
 import shlex
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated, Any, Callable, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -61,6 +63,8 @@ class State(TypedDict, total=False):
     pending_diff: str
     read_files: list[str]
     changed_files: list[str]
+    originals: dict      # path -> content before the first write (None: did not exist); what `undo` restores
+    left: dict           # path -> sha256 ratchet last left there, so `undo` never overwrites a later edit
     settings: dict       # how the run was started (model, limits, flags), so resume can repeat it
     diffs: list[str]
     step: int
@@ -150,7 +154,15 @@ def build_graph(llm: LLM, toolbox: Toolbox, limits: Limits, checkpointer: BaseCh
             answer = interrupt({"action": action, "tool": name, "args": args, "diff": diff, "detail": detail})
             if not (answer is True or (isinstance(answer, dict) and answer.get("approved"))):
                 return {"result": ToolResult.fail("HUMAN_REJECTED", "a human rejected this action; try a different approach").to_dict()}
-        return {"approved": action is not None, "pending_diff": diff if action in ("write",) else ""}
+        upd: dict[str, Any] = {"approved": action is not None, "pending_diff": diff if action in ("write",) else ""}
+        if tdef.scope == "write" and preview is not None and name != "git_commit":
+            # recorded here, checkpointed before `act` runs, so a crash mid-write cannot lose the original
+            path = toolbox.resolve(str(args["path"]))
+            rel = str(path.relative_to(toolbox.root))
+            if rel not in state.get("originals", {}):
+                old = path.read_bytes().decode() if path.is_file() else None
+                upd["originals"] = {**state.get("originals", {}), rel: old}
+        return upd
 
     def after_gate(state: State) -> str:
         return "observe" if state.get("result") else "act"
@@ -186,6 +198,9 @@ def build_graph(llm: LLM, toolbox: Toolbox, limits: Limits, checkpointer: BaseCh
             "approved": False}
         if res.ok and tdef.mutating:
             out["mutations"] = epoch + 1
+        if res.ok and p["name"] in ("edit_file", "write_file"):
+            path = toolbox.resolve(str(p["args"]["path"]))
+            out["left"] = {**state.get("left", {}), str(path.relative_to(toolbox.root)): file_sha(path)}
         if res.ok and p["name"] in ("edit_file", "write_file") and state.get("pending_diff"):
             out["diffs"] = state.get("diffs", []) + [state["pending_diff"]]
         if not res.ok and res.error_code == "POLICY_DENIED":
@@ -259,6 +274,10 @@ def build_graph(llm: LLM, toolbox: Toolbox, limits: Limits, checkpointer: BaseCh
     return g.compile(checkpointer=checkpointer)
 
 
+def file_sha(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
 def _track_reads(toolbox: Toolbox, pending: dict, res: ToolResult) -> None:
     if not res.ok:
         return
@@ -284,6 +303,6 @@ def initial_state(task_id: str, goal: str, repo: str, scopes: list[str], auto_ap
     if bad:
         raise ValueError(f"cannot auto-approve {bad}; allowed action types: {list(APPROVAL_CLASSES)}")
     return State(task_id=task_id, goal=goal, repo=repo, scopes=scopes, auto_approve=auto_approve, messages=[], plan="",
-                 pending={}, result={}, approved=False, pending_diff="", read_files=[], changed_files=[], settings=settings or {}, diffs=[], step=0, tokens=0,
+                 pending={}, result={}, approved=False, pending_diff="", read_files=[], changed_files=[], originals={}, left={}, settings=settings or {}, diffs=[], step=0, tokens=0,
                  cost=0.0, elapsed=0.0, mutations=0, blocks=0, nudges=0, calls=[], repeat=False, tests_passed=None, status="running", reason="",
                  final_diff="")
