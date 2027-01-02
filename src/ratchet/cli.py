@@ -1,6 +1,7 @@
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -88,11 +89,14 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
         console.print(f"[red]error:[/red] {repo} is not a directory")
         raise typer.Exit(2)
     try:
-        rt = _runtime(repo, model, Limits(max_steps, max_seconds, max_tokens), via_mcp, planner, allow_test_edits)
+        settings: dict[str, Any] = {"model": model or os.environ.get("RATCHET_MODEL"), "max_steps": max_steps, "max_seconds": max_seconds,
+                    "max_tokens": max_tokens, "via_mcp": via_mcp, "planner": planner, "allow_test_edits": allow_test_edits}
+        rt = _runtime(repo, settings["model"], Limits(max_steps, max_seconds, max_tokens), via_mcp, planner, allow_test_edits)
         console.print(f"[bold]model[/bold] {rt.llm.cfg.model}  [bold]repo[/bold] {repo}")
         out = rt.start(task, scopes=["read"] if read_only else ALL_SCOPES,
                        auto_approve=[a for a in auto_approve.split(",") if a], on_event=_echo(verbose),
-                       approver=_approver if (sys.stdin.isatty() if interactive is None else interactive) else None)
+                       approver=_approver if (sys.stdin.isatty() if interactive is None else interactive) else None,
+                       settings=settings)
     except ValueError as e:
         console.print(f"[red]error:[/red] {e}")
         raise typer.Exit(2) from None
@@ -107,7 +111,8 @@ def resume(task_id: str = typer.Argument(..., help="Task id (see `ratchet tasks`
            approve: bool = typer.Option(None, "--approve/--reject", help="Answer a pending approval"),
            repo: Path = typer.Option(None, help="Defaults to the repo recorded in the checkpoint"),
            model: str = typer.Option(None),
-           max_steps: int = typer.Option(25), max_seconds: float = typer.Option(300.0), max_tokens: int = typer.Option(200_000),
+           max_steps: int = typer.Option(None, help="Defaults to the original run's limit"),
+           max_seconds: float = typer.Option(None), max_tokens: int = typer.Option(None),
            interactive: bool = typer.Option(None), verbose: bool = typer.Option(False, "--verbose", "-v")):
     """Resume from the last checkpoint: after a crash/kill, a pending approval, or a limit stop (raise the limits)."""
     probe = Runtime(None, ".", Limits())
@@ -119,7 +124,11 @@ def resume(task_id: str = typer.Argument(..., help="Task id (see `ratchet tasks`
         saved = probe.values(match[0])
     finally:
         probe.close()
-    rt = _runtime(Path(repo or saved["repo"]).resolve(), model, Limits(max_steps, max_seconds, max_tokens))
+    s = saved.get("settings") or {}
+    given: dict[str, Any] = {"max_steps": max_steps, "max_seconds": max_seconds, "max_tokens": max_tokens}
+    limits = Limits(**{k: v if v is not None else s.get(k, getattr(Limits, k)) for k, v in given.items()})
+    rt = _runtime(Path(repo or saved["repo"]).resolve(), model or s.get("model"), limits, s.get("via_mcp", False),
+                  s.get("planner", True), s.get("allow_test_edits", False))
     try:
         out = rt.resume(match[0], decision=approve, on_event=_echo(verbose),
                         approver=_approver if (sys.stdin.isatty() if interactive is None else interactive) else None)

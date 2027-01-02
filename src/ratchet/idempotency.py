@@ -24,7 +24,19 @@ class IdempotencyLog:
         self._db = sqlite3.connect(str(path), check_same_thread=False)
         self._lock = threading.Lock()
         self._db.execute("CREATE TABLE IF NOT EXISTS calls (key TEXT PRIMARY KEY, tool TEXT, result TEXT, ts REAL DEFAULT (strftime('%s','now')))")
+        self._db.execute("CREATE TABLE IF NOT EXISTS intents (key TEXT PRIMARY KEY, expect TEXT)")
         self._db.commit()
+
+    def intent(self, key: str) -> str | None:
+        """What an earlier, unfinished attempt at this call said it was about to do."""
+        with self._lock:
+            row = self._db.execute("SELECT expect FROM intents WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def begin(self, key: str, expect: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO intents (key, expect) VALUES (?,?)", (key, expect))
+            self._db.commit()
 
     def get(self, key: str) -> ToolResult | None:
         with self._lock:

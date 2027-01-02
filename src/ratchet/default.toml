@@ -5,6 +5,7 @@ default = "local"
 [models.local]        # development default: Ollama, no API calls, no cost
 model = "ollama_chat/qwen2.5-coder:7b"
 api_base = "http://localhost:11434"
+num_ctx = 16384
 
 [models.groq]         # hosted demo: needs GROQ_API_KEY
 model = "groq/openai/gpt-oss-120b"

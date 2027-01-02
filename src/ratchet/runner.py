@@ -69,9 +69,10 @@ class Runtime:
 
     # ---- driving -------------------------------------------------------------------------------------------
     def start(self, goal: str, task_id: str | None = None, scopes: list[str] | None = None, auto_approve: list[str] | None = None,
-              on_event: Callable | None = None, approver: Callable[[dict], bool] | None = None) -> Outcome:
+              on_event: Callable | None = None, approver: Callable[[dict], bool] | None = None,
+              settings: dict | None = None) -> Outcome:
         tid = task_id or new_task_id()
-        st = initial_state(tid, goal, str(self.toolbox.root), scopes or ALL_SCOPES, auto_approve or [])
+        st = initial_state(tid, goal, str(self.toolbox.root), scopes or ALL_SCOPES, auto_approve or [], settings)
         return self._drive(tid, st, on_event, approver)
 
     def resume(self, task_id: str, decision: bool | None = None, on_event: Callable | None = None,
