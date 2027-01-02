@@ -58,15 +58,16 @@ def _report(rt: Runtime, out) -> None:
     raise typer.Exit(0 if out.ok else 1)
 
 
-def _runtime(repo: Path, model: str | None, limits: Limits, via_mcp: bool = False, planner: bool = True) -> Runtime:
+def _runtime(repo: Path, model: str | None, limits: Limits, via_mcp: bool = False, planner: bool = True,
+             allow_test_edits: bool = False) -> Runtime:
     env = {**os.environ, **({"RATCHET_MODEL": model} if model else {})}
     llm = LLM(load_model_config(env=env))
     factory = None
     if via_mcp:
         from .mcp_client import McpToolClient
 
-        factory = lambda tb: McpToolClient(tb.root).call  # noqa: E731
-    return Runtime(llm, repo, limits, call_tool_factory=factory, planner=planner)
+        factory = lambda tb: McpToolClient(tb.root, allow_test_edits=tb.allow_test_edits).call  # noqa: E731
+    return Runtime(llm, repo, limits, call_tool_factory=factory, planner=planner, allow_test_edits=allow_test_edits)
 
 
 @app.command()
@@ -78,6 +79,7 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
         max_steps: int = typer.Option(25), max_seconds: float = typer.Option(300.0), max_tokens: int = typer.Option(200_000),
         via_mcp: bool = typer.Option(False, "--via-mcp", help="Call tools through the MCP server over stdio"),
         planner: bool = typer.Option(True, "--planner/--no-planner", help="Run the separate planner role first"),
+        allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Let the agent write test files and pytest config"),
         interactive: bool = typer.Option(None, help="Prompt for approvals (default: when stdin is a terminal)"),
         verbose: bool = typer.Option(False, "--verbose", "-v")):
     """Run the agent on a task."""
@@ -86,7 +88,7 @@ def run(task: str = typer.Argument(..., help="What to do, e.g. 'the tests fail, 
         console.print(f"[red]error:[/red] {repo} is not a directory")
         raise typer.Exit(2)
     try:
-        rt = _runtime(repo, model, Limits(max_steps, max_seconds, max_tokens), via_mcp, planner)
+        rt = _runtime(repo, model, Limits(max_steps, max_seconds, max_tokens), via_mcp, planner, allow_test_edits)
         console.print(f"[bold]model[/bold] {rt.llm.cfg.model}  [bold]repo[/bold] {repo}")
         out = rt.start(task, scopes=["read"] if read_only else ALL_SCOPES,
                        auto_approve=[a for a in auto_approve.split(",") if a], on_event=_echo(verbose),
@@ -138,8 +140,9 @@ def tasks():
 
 @app.command()
 def mcp(repo: Path = typer.Option(Path("."), help="Repo the tools operate on"),
-        scopes: str = typer.Option("read,write,exec", help="Comma list of scopes this server exposes")):
+        scopes: str = typer.Option("read,write,exec", help="Comma list of scopes this server exposes"),
+        allow_test_edits: bool = typer.Option(False, "--allow-test-edits", help="Allow writing test files and pytest config")):
     """Run the MCP tool server (stdio)."""
     from .mcp_server import serve
 
-    serve(repo.resolve(), set(scopes.split(",")))
+    serve(repo.resolve(), set(scopes.split(",")), allow_test_edits)

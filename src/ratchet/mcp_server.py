@@ -10,8 +10,8 @@ from .tools import OUTPUT_SCHEMA, TOOL_DEFS
 from .tools.toolbox import Toolbox, ToolResult
 
 
-def make_server(repo, scopes: set[str]) -> Server:
-    tb = Toolbox(repo)
+def make_server(repo, scopes: set[str], allow_test_edits: bool = False) -> Server:
+    tb = Toolbox(repo, allow_test_edits)
     server = Server("ratchet-tools")
 
     def tool_schema(t) -> dict:
@@ -41,8 +41,8 @@ def make_server(repo, scopes: set[str]) -> Server:
     return server
 
 
-def serve(repo, scopes: set[str]) -> None:
-    server = make_server(repo, scopes)
+def serve(repo, scopes: set[str], allow_test_edits: bool = False) -> None:
+    server = make_server(repo, scopes, allow_test_edits)
 
     async def main() -> None:
         async with stdio_server() as (r, w):

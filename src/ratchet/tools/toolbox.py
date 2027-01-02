@@ -7,6 +7,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,9 +49,12 @@ def _clip(s: str) -> str:
 
 
 class Toolbox:
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, allow_test_edits: bool = False):
         self.root = Path(root).resolve()
+        self.allow_test_edits = allow_test_edits
         self.read: set[Path] = set()  # files the model has seen; edits/overwrites require a prior read
+        self.written: set[Path] = set()  # files this task changed; the only ones git_commit takes
+        self._home = tempfile.TemporaryDirectory(prefix="ratchet-home-")  # tools must not write caches into the repo
 
     # ---- dispatch -------------------------------------------------------------------------------------------
     def call(self, name: str, args: dict, approved: bool = False) -> ToolResult:
@@ -67,26 +71,62 @@ class Toolbox:
     def preview(self, name: str, args: dict) -> str | None:
         """Unified diff a write would produce (for approval), or None if the call would be rejected anyway."""
         try:
-            if name == "edit_file":
-                text = self._path(args["path"]).read_text()
-                if text.count(args["search"]) != 1 or not args["search"]:
+            if name in ("edit_file", "write_file"):
+                p = self.resolve(args["path"])
+                if self._protected(p) or (p.is_file() and p not in self.read):
                     return None
-                return _diff(args["path"], text, text.replace(args["search"], args["replace"], 1))
-            if name == "write_file":
-                p = self._path(args["path"])
-                return _diff(args["path"], p.read_text() if p.is_file() else "", args["content"])
+                old = p.read_text() if p.is_file() else ""
+                if name == "write_file":
+                    return _diff(args["path"], old, args["content"])
+                if not args["search"] or old.count(args["search"]) != 1:
+                    return None
+                return _diff(args["path"], old, old.replace(args["search"], args["replace"], 1))
             if name == "git_commit":
-                return self._run(["git", "diff", "HEAD"]).output or self._run(["git", "diff"]).output
-        except (OSError, ValueError, KeyError, UnicodeDecodeError):
+                return self.changes(self.written) or None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return None
         return None
 
+    def changes(self, only: set[Path] | None = None) -> str:
+        """Uncommitted diff. `only` limits it to those files; otherwise every tracked change plus the files we created."""
+        if only is not None and not only:
+            return ""
+        paths = [str(p.relative_to(self.root)) for p in sorted(only or ())]
+        diff = self._git("diff", "HEAD", "--", *paths) if self._git("rev-parse", "--verify", "-q", "HEAD") else self._git("diff")
+        mine = [str(p.relative_to(self.root)) for p in sorted(self.written if only is None else only)]
+        if mine:
+            for rel in self._git("ls-files", "--others", "--exclude-standard", "--", *mine).splitlines():
+                diff += _diff(rel, "", (self.root / rel).read_text(errors="replace"))
+        return diff
+
     # ---- helpers --------------------------------------------------------------------------------------------
-    def _path(self, path: str) -> Path:
+    def resolve(self, path: str) -> Path:
+        """The one place a model-supplied path becomes a real one. Raises ValueError outside the repo or inside .git."""
         p = (self.root / path).resolve()
-        if not p.is_relative_to(self.root):
+        if not p.is_relative_to(self.root) or ".git" in (part.lower() for part in p.relative_to(self.root).parts):
             raise ValueError(path)
         return p
+
+    def _protected(self, p: Path) -> bool:
+        """Tests and pytest config decide what "passing" means, so the agent may not rewrite them unless allowed."""
+        rel = p.relative_to(self.root)
+        name = rel.name.lower()
+        return not self.allow_test_edits and (
+            name in ("conftest.py", "pytest.ini", "tox.ini") or (name.startswith("test_") and name.endswith(".py"))
+            or name.endswith("_test.py") or bool({"test", "tests"} & {d.lower() for d in rel.parts[:-1]}))
+
+    def _env(self) -> dict:
+        return {"PATH": os.environ.get("PATH", ""), "HOME": self._home.name, "LANG": "C.UTF-8",
+                "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
+
+    def _git(self, *args: str) -> str:
+        """Unclipped git stdout, '' on failure."""
+        try:
+            r = subprocess.run(["git", *args], cwd=self.root, env=self._env(), capture_output=True, text=True,
+                               errors="replace", timeout=SHELL_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return r.stdout if r.returncode == 0 else ""
 
     def _missing(self, path: str) -> ToolResult:
         names = [str(p.relative_to(self.root)) for p in self.root.rglob("*.py") if ".git" not in p.parts]
@@ -94,10 +134,8 @@ class Toolbox:
         return ToolResult.fail("NOT_FOUND", f"no such file {path!r}." + (f" Did you mean: {', '.join(near)}?" if near else " Use list_files."))
 
     def _run(self, argv: list[str]) -> ToolResult:
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.root), "LANG": "C.UTF-8",
-               "PYTHONDONTWRITEBYTECODE": "1"}  # no secrets reach tools; no stale .pyc after a same-size edit in the same second
         try:
-            r = subprocess.run(argv, cwd=self.root, env=env, capture_output=True, text=True, timeout=SHELL_TIMEOUT)
+            r = subprocess.run(argv, cwd=self.root, env=self._env(), capture_output=True, text=True, timeout=SHELL_TIMEOUT)
         except subprocess.TimeoutExpired:
             return ToolResult.fail("TIMEOUT", f"timed out after {SHELL_TIMEOUT}s", retryable=True)
         except OSError as e:
@@ -107,7 +145,7 @@ class Toolbox:
     # ---- read tools -----------------------------------------------------------------------------------------
     def read_file(self, path: str) -> ToolResult:
         try:
-            p = self._path(path)
+            p = self.resolve(path)
         except ValueError:
             return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
         if not p.is_file():
@@ -121,7 +159,7 @@ class Toolbox:
 
     def list_files(self, path: str = ".") -> ToolResult:
         try:
-            base = self._path(path)
+            base = self.resolve(path)
         except ValueError:
             return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
         if not base.is_dir():
@@ -144,9 +182,11 @@ class Toolbox:
     # ---- write tools ----------------------------------------------------------------------------------------
     def write_file(self, path: str, content: str) -> ToolResult:
         try:
-            p = self._path(path)
+            p = self.resolve(path)
         except ValueError:
             return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
+        if self._protected(p):
+            return _test_protected(path)
         if p.is_file() and p not in self.read:
             return ToolResult.fail("NOT_READ", f"read_file({path!r}) before overwriting it")
         try:
@@ -155,15 +195,18 @@ class Toolbox:
         except OSError as e:
             return ToolResult.fail("TOOL_FAILED", str(e))
         self.read.add(p)
+        self.written.add(p)
         return ToolResult(True, f"wrote {path} ({len(content)} chars)")
 
     def edit_file(self, path: str, search: str, replace: str) -> ToolResult:
         try:
-            p = self._path(path)
+            p = self.resolve(path)
         except ValueError:
             return ToolResult.fail("PATH_ESCAPE", f"path escapes the repo: {path}")
         if not p.is_file():
             return self._missing(path)
+        if self._protected(p):
+            return _test_protected(path)
         if p not in self.read:
             return ToolResult.fail("NOT_READ", f"read_file({path!r}) before editing it")
         try:
@@ -178,13 +221,17 @@ class Toolbox:
             return ToolResult.fail("EDIT_AMBIGUOUS", f"`search` matched {n} times (must be exactly 1), at lines {at}: "
                                    "include neighbouring lines to make it unique.")
         p.write_text(text.replace(search, replace, 1))
+        self.written.add(p)
         return ToolResult(True, f"edited {path}")
 
     def git_commit(self, message: str) -> ToolResult:
-        add = self._run(["git", "add", "-A"])
+        paths = [str(p.relative_to(self.root)) for p in sorted(self.written) if p.is_file()]
+        if not paths:
+            return ToolResult.fail("NOTHING_TO_COMMIT", "this task has not changed any file")
+        add = self._run(["git", "add", "--", *paths])
         if not add.ok:
             return add
-        r = self._run(["git", "-c", "user.name=ratchet", "-c", "user.email=ratchet@localhost", "commit", "-m", message])
+        r = self._run(["git", "-c", "user.name=ratchet", "-c", "user.email=ratchet@localhost", "commit", "-m", message, "--", *paths])
         return r if not r.ok or r.output.startswith("exit=0") else ToolResult.fail("TOOL_FAILED", r.output)
 
     # ---- exec tools -----------------------------------------------------------------------------------------
@@ -207,7 +254,7 @@ class Toolbox:
         extra, seen = [], set()
         for f in dict.fromkeys(re.findall(r"^(?:FAILED|ERROR) (\S+?\.py)", out, re.M)):
             try:
-                tree = ast.parse(self._path(f).read_text())
+                tree = ast.parse(self.resolve(f).read_text())
             except (OSError, ValueError, SyntaxError):
                 continue
             mods = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
@@ -220,6 +267,10 @@ class Toolbox:
                         self.read.add(p)
                         extra.append(f"--- {cand} (imported by failing {f}) ---\n{p.read_text()}")
         return _clip("\n\n" + "\n".join(extra)) if extra else ""
+
+
+def _test_protected(path: str) -> ToolResult:
+    return ToolResult.fail("TEST_PROTECTED", f"{path!r} is a test or pytest config file; fix the source code instead")
 
 
 def _diff(path: str, old: str, new: str) -> str:

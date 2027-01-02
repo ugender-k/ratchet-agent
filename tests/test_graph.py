@@ -61,7 +61,7 @@ def test_read_only_task_cannot_write_or_exec_even_if_model_asks(repo, home):
     script = [READ("shop.py"), FIX_PERCENT, ("run_shell", {"cmd": "ls"}), ("run_tests", {}), None, None, None]
     rt, out = run(repo, home, script, scopes=["read"], auto_approve=["write", "shell"])
     assert (repo / "shop.py").read_text() == before and out.state["blocks"] >= 3
-    assert out.state["mutations"] == 0 and out.status == "failed"
+    assert out.state["mutations"] == 0 and out.state["tests_passed"] is None
     denied = [m["content"] for m in out.state["messages"] if m.get("role") == "tool" and "PERMISSION_DENIED" in m["content"]]
     assert len(denied) == 3 and "retryable=false" in denied[0]
 
