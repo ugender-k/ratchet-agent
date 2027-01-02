@@ -91,3 +91,12 @@ def test_preview_diff(tb):
     d = tb.preview("edit_file", {"path": "shop.py", "search": "(1 + val / 100)", "replace": "(1 - val / 100)"})
     assert "-        return round(total * (1 + val / 100), 2)" in d and "+        return round(total * (1 - val / 100), 2)" in d
     assert tb.preview("edit_file", {"path": "shop.py", "search": "zzz", "replace": "y"}) is None
+
+
+def test_interrupted_commit_and_command_are_not_repeated(tb, repo):
+    before = tb.intent("git_commit", {"message": "m"})
+    assert tb.recover("git_commit", {"message": "m"}, before) is None  # nothing happened yet: run it
+    tb.write_file("new.py", "x = 1\n")
+    assert tb.git_commit("m").ok
+    assert tb.recover("git_commit", {"message": "m"}, before).ok
+    assert code(tb.recover("run_shell", {"cmd": "git push"}, "started")) == "INTERRUPTED"

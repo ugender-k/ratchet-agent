@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -40,17 +41,42 @@ def make_workdir(task: dict, root: Path) -> Path:
     return repo
 
 
+class Meter:
+    """Wraps the model to see what the harness otherwise can't: the largest prompt and replies cut off by a length limit."""
+
+    def __init__(self, llm: LLM):
+        self.llm, self.cfg, self.peak, self.cut = llm, llm.cfg, 0, 0
+
+    def chat(self, messages, tools=None):
+        r = self.llm.chat(messages, tools)
+        self.peak = max(self.peak, r.prompt_tokens)
+        self.cut += r.cut_off
+        return r
+
+
+def categorise(ok: bool, status: str, reason: str, tests_edited: bool) -> str:
+    if ok:
+        return "ok"
+    if tests_edited:
+        return "edited the tests"
+    if status == "stopped":
+        return reason.split(" reached")[0]
+    return "gave up" if status == "failed" else status
+
+
 def run_one(task: dict, llm: LLM, root: Path, max_steps: int, planner: bool = True) -> dict:
     repo = make_workdir(task, root)
     tests_before = {p.name: p.read_text() for p in repo.glob("test_*.py")}
     t0 = time.time()
     row = {"id": task["id"], "repo": task["repo"], "difficulty": task["difficulty"]}
-    rt = Runtime(llm, repo, Limits(max_steps=max_steps), db_dir=root / "db" / task["id"], planner=planner)
+    meter = Meter(llm)
+    rt = Runtime(meter, repo, Limits(max_steps=max_steps), db_dir=root / "db" / repo.parent.name, planner=planner)
     try:
         out = rt.start(PROMPT, task_id=task["id"], auto_approve=["write"])  # unattended; shell/commit still need approval
     except Exception as e:  # provider outage etc.: record, keep going
         return {**row, "success": False, "reason": f"error: {type(e).__name__}: {str(e)[:120]}", "turns": 0, "tokens": 0,
-                "cost": 0.0, "seconds": round(time.time() - t0, 1), "blocks": 0}
+                "cost": 0.0, "seconds": round(time.time() - t0, 1), "blocks": 0, "kind": "error", "errors": {},
+                "peak_prompt": meter.peak, "cut_off": meter.cut}
     finally:
         rt.close()
     v = out.state
@@ -58,21 +84,31 @@ def run_one(task: dict, llm: LLM, root: Path, max_steps: int, planner: bool = Tr
     ok = out.status == "done" and bool(v.get("tests_passed")) and pytest_ok(repo) and not tests_edited
     reason = "ok" if ok else ("edited the tests" if tests_edited and v.get("tests_passed") else (out.reason or out.status))
     return {**row, "success": ok, "reason": reason[:120], "turns": v.get("step", 0), "tokens": v.get("tokens", 0),
-            "cost": v.get("cost", 0.0), "seconds": round(time.time() - t0, 1), "blocks": v.get("blocks", 0)}
+            "cost": v.get("cost", 0.0), "seconds": round(time.time() - t0, 1), "blocks": v.get("blocks", 0),
+            "kind": categorise(ok, out.status, out.reason, tests_edited), "peak_prompt": meter.peak, "cut_off": meter.cut,
+            "errors": dict(Counter(c for m in v.get("messages", []) for c in re.findall(r"^ERROR\[(\w+)\]", str(m.get("content")), re.M)))}
+
+
+def _tally(c: Counter) -> str:
+    return ", ".join(f"{k} {v}" for k, v in c.most_common())
 
 
 def report(rows: list[dict], model: str) -> str:
     n, ok = len(rows), [r for r in rows if r["success"]]
+    runs = n // len({r["id"] for r in rows})
     out = [f"# Eval report: {model}", "",
-           f"Tasks: {n} bug-fix tasks over {len({r['repo'] for r in rows})} toy repos; success = agent finished, the repo's own tests pass "
-           "(re-run independently), and no test file was modified. One run per task, temperature 0.", "",
+           f"Tasks: {n // runs} bug-fix tasks over {len({r['repo'] for r in rows})} toy repos; success = agent finished, the repo's own tests pass "
+           f"(re-run independently), and no test file was modified. {runs} run(s) per task, temperature 0.", "",
            "## Aggregate", "", f"- **Success: {len(ok)}/{n} ({100 * len(ok) / n:.0f}%)**"]
     if ok:
         out.append(f"- Turns to success: median {st.median(r['turns'] for r in ok):g}, mean {st.mean(r['turns'] for r in ok):.1f}")
     out += [f"- Tokens: {sum(r['tokens'] for r in rows):,} total, {sum(r['tokens'] for r in rows) // n:,} per task",
             f"- Cost: ${sum(r['cost'] for r in rows):.4f} total, ${sum(r['cost'] for r in rows) / n:.4f} per task"
             + (" (local model: litellm has no price, so $0 is not 'free of compute')" if not any(r['cost'] for r in rows) else ""),
-            f"- Wall time: {sum(r['seconds'] for r in rows) / 60:.1f} min; safety blocks logged: {sum(r['blocks'] for r in rows)}", "",
+            f"- Wall time: {sum(r['seconds'] for r in rows) / 60:.1f} min; safety blocks logged: {sum(r['blocks'] for r in rows)}",
+            f"- Replies cut off by a length limit: {sum(r.get('cut_off', 0) for r in rows)}; largest prompt: {max(r.get('peak_prompt', 0) for r in rows):,} tokens",
+            f"- Outcomes: {_tally(Counter(r.get('kind', '?') for r in rows))}",
+            f"- Tool errors seen by the model: {_tally(sum((Counter(r.get('errors', {})) for r in rows), Counter())) or 'none'}", "",
             "| Group | Success |", "|---|---|"]
     for key in ("difficulty", "repo"):
         for g in sorted({r[key] for r in rows}):
@@ -91,17 +127,21 @@ def main() -> None:
     ap.add_argument("--only", default="")
     ap.add_argument("--max-steps", type=int, default=25)
     ap.add_argument("--no-planner", action="store_true", help="single-role ablation: skip the planner")
+    ap.add_argument("--runs", type=int, default=1, help="Repeat each task this many times")
+    ap.add_argument("--tag", default="", help="Suffix for the report name")
     a = ap.parse_args()
     llm = LLM(load_model_config(env={"RATCHET_MODEL": a.model}))
     only = set(filter(None, a.only.split(",")))
     tasks = [t for t in TASKS if not only or t["id"] in only]
-    slug = re.sub(r"[^a-z0-9]+", "-", a.model.lower()).strip("-") + ("-noplanner" if a.no_planner else "")
+    slug = re.sub(r"[^a-z0-9]+", "-", a.model.lower()).strip("-") + ("-noplanner" if a.no_planner else "") + (f"-{a.tag}" if a.tag else "")
     root = Path(tempfile.mkdtemp(prefix="eval-"))
     rows = []
-    for i, t in enumerate(tasks, 1):
-        r = run_one(t, llm, root, a.max_steps, not a.no_planner)
+    jobs = [(k, t) for k in range(a.runs) for t in tasks]
+    for i, (k, t) in enumerate(jobs, 1):
+        (root / str(k)).mkdir(exist_ok=True)
+        r = run_one(t, llm, root / str(k), a.max_steps, not a.no_planner)
         rows.append(r)
-        print(f"[{i}/{len(tasks)}] {r['id']:26} {'PASS' if r['success'] else 'FAIL'} turns={r['turns']} tokens={r['tokens']}", flush=True)
+        print(f"[{i}/{len(jobs)}] {r['id']:26} {'PASS' if r['success'] else 'FAIL'} turns={r['turns']} tokens={r['tokens']}", flush=True)
     (HERE / "results").mkdir(exist_ok=True)
     (HERE / "results" / f"{slug}.json").write_text(json.dumps({"model": llm.cfg.model, "rows": rows}, indent=1))
     (HERE / "reports").mkdir(exist_ok=True)

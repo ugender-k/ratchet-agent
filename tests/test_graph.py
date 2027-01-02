@@ -179,3 +179,26 @@ def test_replay_after_crash_returns_cached_result_instead_of_reexecuting(repo, h
     assert executed.count("(1 + val / 100)") == 1  # executed once; the replay was served from the log
     cached = [m for m in out.state["messages"] if m.get("role") == "tool" and "cached result" in m["content"]]
     assert len(cached) == 1 and "edited shop.py" in cached[0]["content"]
+
+
+class CrashBeforeCache(IdempotencyLog):
+    """The tool ran but the process died before the result was logged."""
+    armed = True
+
+    def put(self, key, tool, result):
+        if self.armed and tool == "edit_file":
+            type(self).armed = False
+            raise RuntimeError("killed before the log write")
+        super().put(key, tool, result)
+
+
+def test_replay_recognises_an_edit_that_was_never_logged(repo, home):
+    CrashBeforeCache.armed = True
+    rt = Runtime(ScriptedLLM(FULL_FIX), repo, Limits(), db_dir=home, idem=CrashBeforeCache(home / "idempotency.db"))
+    with pytest.raises(RuntimeError, match="killed"):
+        rt.start("fix", task_id="t-gap", auto_approve=["write"])
+    rt.close()
+    out = Runtime(ScriptedLLM(FULL_FIX[3:]), repo, Limits(), db_dir=home).resume("t-gap")
+    said = [m["content"] for m in out.state["messages"] if m.get("role") == "tool"]
+    assert out.ok and out.state["mutations"] == 2 and not any("EDIT_NO_MATCH" in s for s in said)
+    assert any("already applied" in s for s in said)

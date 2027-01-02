@@ -61,6 +61,7 @@ class State(TypedDict, total=False):
     pending_diff: str
     read_files: list[str]
     changed_files: list[str]
+    settings: dict       # how the run was started (model, limits, flags), so resume can repeat it
     diffs: list[str]
     step: int
     tokens: int
@@ -163,9 +164,17 @@ def build_graph(llm: LLM, toolbox: Toolbox, limits: Limits, checkpointer: BaseCh
         key = make_key(state["task_id"], p["name"], p["args"], epoch) if tdef.mutating else None
         res = idem.get(key) if key else None
         if res is None:
-            res = call_tool(p["name"], p["args"], state.get("approved", False))
-            if not res.ok and res.retryable:
+            expect = idem.intent(key) if key else None
+            if expect:  # a previous attempt at this exact step never logged a result
+                res = toolbox.recover(p["name"], p["args"], expect)
+                if res:
+                    res.cached = res.ok
+            if res is None:
+                if key and (expect := toolbox.intent(p["name"], p["args"])):
+                    idem.begin(key, expect)
                 res = call_tool(p["name"], p["args"], state.get("approved", False))
+                if not res.ok and res.retryable and not tdef.mutating:  # a timed-out command may already have acted
+                    res = call_tool(p["name"], p["args"], state.get("approved", False))
             if key:
                 idem.put(key, p["name"], res)
         _track_reads(toolbox, p, res)  # keeps gate/read-before-edit correct even when tools run in a remote (MCP) process
@@ -269,11 +278,12 @@ def _last_text(state: State) -> str:
     return ""
 
 
-def initial_state(task_id: str, goal: str, repo: str, scopes: list[str], auto_approve: list[str]) -> State:
+def initial_state(task_id: str, goal: str, repo: str, scopes: list[str], auto_approve: list[str],
+                  settings: dict | None = None) -> State:
     bad = [a for a in auto_approve if a not in APPROVAL_CLASSES]
     if bad:
         raise ValueError(f"cannot auto-approve {bad}; allowed action types: {list(APPROVAL_CLASSES)}")
     return State(task_id=task_id, goal=goal, repo=repo, scopes=scopes, auto_approve=auto_approve, messages=[], plan="",
-                 pending={}, result={}, approved=False, pending_diff="", read_files=[], changed_files=[], diffs=[], step=0, tokens=0,
+                 pending={}, result={}, approved=False, pending_diff="", read_files=[], changed_files=[], settings=settings or {}, diffs=[], step=0, tokens=0,
                  cost=0.0, elapsed=0.0, mutations=0, blocks=0, nudges=0, calls=[], repeat=False, tests_passed=None, status="running", reason="",
                  final_diff="")

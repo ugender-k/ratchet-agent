@@ -9,7 +9,7 @@ from tasks import TASKS  # noqa: E402
 
 
 def test_task_set_shape():
-    assert 15 <= len(TASKS) <= 20 and len({t["id"] for t in TASKS}) == len(TASKS)
+    assert len(TASKS) >= 25 and len({t["id"] for t in TASKS}) == len(TASKS)
 
 
 @pytest.mark.parametrize("task", TASKS, ids=lambda t: t["id"])
